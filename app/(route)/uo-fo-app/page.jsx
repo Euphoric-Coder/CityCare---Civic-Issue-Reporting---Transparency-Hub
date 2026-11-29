@@ -230,220 +230,199 @@ export default function UoFoAppPage() {
               </div>
             </div>
 
-            {/* Right Column: Simulated Live Smartphone Interactive Showcase */}
-            <div className="lg:col-span-5 flex justify-center relative">
-              {/* Outer Device Halo Glow */}
-              <div className="absolute inset-0 bg-gradient-to-tr from-emerald-500/20 via-cyan-500/15 to-teal-500/20 blur-3xl rounded-[60px] -z-10" />
-
-              {/* Phone Frame Chassis */}
-              <div className="w-full max-w-[340px] sm:max-w-[370px] bg-slate-900 rounded-[48px] p-3 sm:p-4 border-[3px] border-slate-700/80 shadow-[0_25px_60px_-15px_rgba(0,0,0,0.35),0_0_35px_rgba(16,185,129,0.15)] dark:shadow-[0_25px_60px_-15px_rgba(0,0,0,0.8),0_0_40px_rgba(16,185,129,0.15)] backdrop-blur-2xl relative">
-                
-                {/* Physical Notch / Dynamic Island */}
-                <div className="absolute top-6 left-1/2 -translate-x-1/2 w-28 h-4 bg-slate-950 rounded-full flex items-center justify-center gap-2 z-30">
-                  <div className="w-2.5 h-2.5 rounded-full bg-slate-900 border border-slate-700" />
-                  <div className="w-1.5 h-1.5 rounded-full bg-emerald-500/60" />
+            {/* Right Column: Live App Screenshot Showcase with Interactive Role Switcher */}
+            <div className="lg:col-span-5 flex flex-col items-center justify-center relative">
+              
+              {/* Role Toggle Switcher Tabs */}
+              <div className="flex items-center justify-center mb-6 z-20">
+                <div className="inline-flex p-1.5 rounded-2xl bg-white/90 dark:bg-slate-900/90 border border-slate-200/90 dark:border-white/10 shadow-lg shadow-slate-200/50 dark:shadow-none backdrop-blur-xl">
+                  <button
+                    type="button"
+                    onClick={() => setPhoneRole("uo")}
+                    className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-black text-xs sm:text-sm transition-all duration-200 ${
+                      phoneRole === "uo"
+                        ? "bg-gradient-to-r from-teal-500 to-emerald-500 text-white shadow-md shadow-emerald-500/25 scale-[1.02]"
+                        : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                    }`}
+                  >
+                    <Briefcase className="w-4 h-4" />
+                    <span>Unit Officer (UO)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPhoneRole("fo")}
+                    className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-black text-xs sm:text-sm transition-all duration-200 ${
+                      phoneRole === "fo"
+                        ? "bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-md shadow-teal-500/25 scale-[1.02]"
+                        : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                    }`}
+                  >
+                    <Wrench className="w-4 h-4" />
+                    <span>Field Officer (FO)</span>
+                  </button>
                 </div>
+              </div>
 
-                {/* Inner Device Screen */}
-                <div className="bg-slate-950 rounded-[38px] overflow-hidden border border-slate-800 flex flex-col min-h-[580px] text-xs">
-                  
-                  {/* Status Bar */}
-                  <div className="pt-3 px-6 pb-2 flex items-center justify-between text-slate-400 text-[11px] font-semibold border-b border-white/5">
-                    <span>09:41</span>
-                    <div className="flex items-center gap-2">
-                      <Wifi className="w-3.5 h-3.5" />
-                      <Battery className="w-3.5 h-3.5 text-emerald-400" />
-                    </div>
-                  </div>
+              {/* Device Showcase Container with Real Screenshots */}
+              <div className="relative w-full max-w-[340px] sm:max-w-[390px] flex flex-col items-center">
+                
+                {/* Ambient Glow Halo */}
+                <div className="absolute inset-0 bg-gradient-to-tr from-emerald-500/25 via-cyan-500/20 to-teal-500/25 blur-3xl rounded-[60px] -z-10 scale-95" />
 
-                  {/* App Navigation Bar with Role Toggle */}
-                  <div className="p-4 bg-gradient-to-b from-slate-900/90 to-slate-950 border-b border-white/5">
-                    <div className="flex items-center justify-between mb-3">
-                      <div className="flex items-center gap-2">
-                        <div className="w-7 h-7 rounded-lg bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center">
-                          <Image src="/logo.png" alt="Logo" width={18} height={18} />
-                        </div>
-                        <span className="font-bold text-white text-sm">CityCare Staff</span>
+                {/* Animated Screen Container */}
+                <AnimatePresence mode="wait">
+                  {phoneRole === "uo" ? (
+                    <motion.div
+                      key="uo-showcase"
+                      initial={{ opacity: 0, y: 16, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -16, scale: 0.98 }}
+                      transition={{ duration: 0.28, ease: "easeInOut" }}
+                      className="relative w-full flex flex-col items-center"
+                    >
+                      {/* Real Unit Officer Screenshot */}
+                      <div className="relative group cursor-pointer transition-transform duration-300 hover:scale-[1.01]">
+                        <Image
+                          src="/uo-dashboard.png"
+                          alt="CityCare Unit Officer App - Ankit Tripathi Supervisor Dashboard"
+                          width={1122}
+                          height={1402}
+                          priority
+                          className="w-full h-auto object-contain drop-shadow-[0_25px_60px_rgba(20,184,166,0.35)] dark:drop-shadow-[0_25px_60px_rgba(20,184,166,0.25)] select-none pointer-events-none"
+                        />
                       </div>
-                      <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-400 font-mono text-[10px] font-bold border border-emerald-500/20">
-                        LIVE
-                      </span>
-                    </div>
 
-                    {/* Interactive Mode Switcher Inside Phone */}
-                    <div className="grid grid-cols-2 bg-slate-900 p-1 rounded-xl border border-white/10 text-center">
-                      <button
-                        onClick={() => setPhoneRole("uo")}
-                        className={`py-1.5 rounded-lg font-bold text-[11px] transition-all flex items-center justify-center gap-1.5 ${
-                          phoneRole === "uo"
-                            ? "bg-emerald-500 text-slate-950 shadow-sm"
-                            : "text-slate-400 hover:text-slate-200"
-                        }`}
+                      {/* Floating Callout 1: Trend Analyser (Left) */}
+                      <motion.div
+                        initial={{ opacity: 0, x: -20 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={{ delay: 0.15, duration: 0.35 }}
+                        className="hidden sm:flex absolute -left-10 lg:-left-14 top-24 items-center gap-3 p-3 rounded-2xl bg-white/95 dark:bg-slate-900/95 border border-teal-500/30 shadow-xl shadow-teal-500/10 backdrop-blur-md max-w-[210px] pointer-events-none"
                       >
-                        <Briefcase className="w-3 h-3" />
-                        <span>Unit Officer</span>
-                      </button>
-                      <button
-                        onClick={() => setPhoneRole("fo")}
-                        className={`py-1.5 rounded-lg font-bold text-[11px] transition-all flex items-center justify-center gap-1.5 ${
-                          phoneRole === "fo"
-                            ? "bg-teal-400 text-slate-950 shadow-sm"
-                            : "text-slate-400 hover:text-slate-200"
-                        }`}
+                        <div className="w-8 h-8 rounded-xl bg-teal-500/20 text-teal-600 dark:text-teal-400 flex items-center justify-center shrink-0">
+                          <Activity className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <div className="text-[11px] font-black text-slate-900 dark:text-white leading-tight">
+                            Trend Analyser
+                          </div>
+                          <div className="text-[10px] text-teal-600 dark:text-teal-400 font-bold">
+                            67% Duplicates Flagged
+                          </div>
+                          <div className="text-[9px] text-slate-500 dark:text-slate-400">
+                            6 Hotspots • 8 SLA Risks
+                          </div>
+                        </div>
+                      </motion.div>
+
+                      {/* Floating Callout 2: Workload Balancing (Right) */}
+                      <motion.div
+                        initial={{ opacity: 0, x: 20 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={{ delay: 0.25, duration: 0.35 }}
+                        className="hidden sm:flex absolute -right-8 lg:-right-12 bottom-28 items-center gap-3 p-3 rounded-2xl bg-white/95 dark:bg-slate-900/95 border border-emerald-500/30 shadow-xl shadow-emerald-500/10 backdrop-blur-md max-w-[210px] pointer-events-none"
                       >
-                        <Wrench className="w-3 h-3" />
-                        <span>Field Officer</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Dynamic Screen Content */}
-                  <div className="p-4 flex-1 flex flex-col justify-between space-y-4">
-                    <AnimatePresence mode="wait">
-                      {phoneRole === "uo" ? (
-                        <motion.div
-                          key="uo-screen"
-                          initial={{ opacity: 0, y: 10 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: -10 }}
-                          transition={{ duration: 0.2 }}
-                          className="space-y-3"
-                        >
-                          {/* Active Verification Card */}
-                          <div className="p-3.5 rounded-2xl bg-slate-900 border border-emerald-500/25 space-y-2.5">
-                            <div className="flex items-center justify-between">
-                              <span className="text-[10px] font-mono font-bold text-emerald-400">
-                                #CC-8492 • Water Supply
-                              </span>
-                              <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 font-bold text-[9px] border border-emerald-500/20">
-                                Due in 3h 40m
-                              </span>
-                            </div>
-                            <h4 className="font-bold text-slate-100 text-xs">
-                              Main Pipeline Rupture &amp; Contamination
-                            </h4>
-                            <p className="text-[11px] text-slate-400">
-                              Assigned: Field Officer Rajesh K. (Water Unit 02)
-                            </p>
-
-                            {/* Photo Evidence Thumbnails */}
-                            <div className="grid grid-cols-2 gap-2 pt-1">
-                              <div className="p-2 rounded-xl bg-slate-950 border border-slate-800 text-center">
-                                <span className="text-[9px] text-slate-400 block font-semibold mb-1">
-                                  📸 Before Repair
-                                </span>
-                                <div className="h-14 rounded-lg bg-slate-800/80 flex items-center justify-center text-[10px] text-slate-400 font-mono">
-                                  Burst Main Photo
-                                </div>
-                              </div>
-                              <div className="p-2 rounded-xl bg-slate-950 border border-emerald-500/30 text-center">
-                                <span className="text-[9px] text-emerald-400 block font-semibold mb-1">
-                                  📸 After Repair
-                                </span>
-                                <div className="h-14 rounded-lg bg-emerald-950/40 border border-emerald-500/20 flex items-center justify-center text-[10px] text-emerald-300 font-mono">
-                                  Repaired &amp; Sealed
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* Haversine Proximity Check */}
-                            <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between text-[10px]">
-                              <span className="text-emerald-300 font-semibold flex items-center gap-1">
-                                <MapPin className="w-3 h-3 text-emerald-400" />
-                                Proximity: 18.4m
-                              </span>
-                              <span className="text-emerald-400 font-bold">
-                                ✅ Geo-Verified
-                              </span>
-                            </div>
+                        <div className="w-8 h-8 rounded-xl bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                          <Zap className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <div className="text-[11px] font-black text-slate-900 dark:text-white leading-tight">
+                            Smart Dispatch
                           </div>
-
-                          {/* Quick Decision Actions */}
-                          <div className="grid grid-cols-2 gap-2 pt-1">
-                            <div className="py-2.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300 font-bold text-center text-[11px]">
-                              Request Rework
-                            </div>
-                            <div className="py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-black text-center text-[11px] shadow-sm">
-                              Approve Resolution
-                            </div>
+                          <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">
+                            Rohit Gupta @ 60% Load
                           </div>
-                        </motion.div>
-                      ) : (
-                        <motion.div
-                          key="fo-screen"
-                          initial={{ opacity: 0, y: 10 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: -10 }}
-                          transition={{ duration: 0.2 }}
-                          className="space-y-3"
-                        >
-                          {/* Active Task Card */}
-                          <div className="p-3.5 rounded-2xl bg-slate-900 border border-teal-500/25 space-y-2.5">
-                            <div className="flex items-center justify-between">
-                              <span className="text-[10px] font-mono font-bold text-teal-400">
-                                #CC-9104 • Road Repair
-                              </span>
-                              <span className="px-2 py-0.5 rounded-full bg-teal-500/10 text-teal-300 font-bold text-[9px] border border-teal-500/20">
-                                Active Work Ticket
-                              </span>
-                            </div>
-                            <h4 className="font-bold text-slate-100 text-xs">
-                              Hazardous Pothole at Godowlia Chowk
-                            </h4>
-
-                            {/* Turn by turn routing pill */}
-                            <div className="p-2.5 rounded-xl bg-teal-500/10 border border-teal-500/20 flex items-center justify-between text-[11px]">
-                              <span className="text-teal-300 font-semibold flex items-center gap-1.5">
-                                <Navigation className="w-3.5 h-3.5 text-teal-400 animate-pulse" />
-                                Route: 140m away
-                              </span>
-                              <span className="text-slate-300 font-mono text-[10px]">
-                                GPS Locked
-                              </span>
-                            </div>
-
-                            {/* Steps Checklist */}
-                            <div className="space-y-1.5 text-[11px]">
-                              <div className="flex items-center gap-2 text-emerald-400">
-                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                                <span>Before Photo Stamped (09:12 AM)</span>
-                              </div>
-                              <div className="flex items-center gap-2 text-emerald-400">
-                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                                <span>Asphalt Hot-Patch Applied</span>
-                              </div>
-                              <div className="flex items-center gap-2 text-slate-400">
-                                <Camera className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-                                <span className="text-amber-300">Ready for After-Work Photo</span>
-                              </div>
-                            </div>
+                          <div className="text-[9px] text-slate-500 dark:text-slate-400">
+                            Real-time officer allocation
                           </div>
+                        </div>
+                      </motion.div>
+                    </motion.div>
+                  ) : (
+                    <motion.div
+                      key="fo-showcase"
+                      initial={{ opacity: 0, y: 16, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -16, scale: 0.98 }}
+                      transition={{ duration: 0.28, ease: "easeInOut" }}
+                      className="relative w-full flex flex-col items-center"
+                    >
+                      {/* Real Field Officer Screenshot */}
+                      <div className="relative group cursor-pointer transition-transform duration-300 hover:scale-[1.01]">
+                        <Image
+                          src="/fo-dashboard.png"
+                          alt="CityCare Field Officer App - Rohit Gupta Task Overview"
+                          width={1122}
+                          height={1402}
+                          priority
+                          className="w-full h-auto object-contain drop-shadow-[0_25px_60px_rgba(16,185,129,0.35)] dark:drop-shadow-[0_25px_60px_rgba(16,185,129,0.25)] select-none pointer-events-none"
+                        />
+                      </div>
 
-                          {/* Primary Camera Action Button */}
-                          <div className="py-3 rounded-xl bg-gradient-to-r from-teal-400 to-emerald-400 text-slate-950 font-black text-center text-xs shadow-md shadow-emerald-500/20 flex items-center justify-center gap-2">
-                            <Camera className="w-4 h-4 text-slate-950" />
-                            <span>Capture Proof &amp; Submit</span>
+                      {/* Floating Callout 1: SLA Overdue Alert (Left) */}
+                      <motion.div
+                        initial={{ opacity: 0, x: -20 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={{ delay: 0.15, duration: 0.35 }}
+                        className="hidden sm:flex absolute -left-10 lg:-left-14 top-24 items-center gap-3 p-3 rounded-2xl bg-white/95 dark:bg-slate-900/95 border border-rose-500/30 shadow-xl shadow-rose-500/10 backdrop-blur-md max-w-[210px] pointer-events-none"
+                      >
+                        <div className="w-8 h-8 rounded-xl bg-rose-500/20 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                          <Flame className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <div className="text-[11px] font-black text-slate-900 dark:text-white leading-tight">
+                            Live Task Queue
                           </div>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
+                          <div className="text-[10px] text-rose-600 dark:text-rose-400 font-bold">
+                            4 SLA Breaches Flagged
+                          </div>
+                          <div className="text-[9px] text-slate-500 dark:text-slate-400">
+                            1 In Progress • 1 Rework
+                          </div>
+                        </div>
+                      </motion.div>
 
-                    {/* Simulated Bottom Navigation */}
-                    <div className="pt-2 border-t border-white/5 flex items-center justify-around text-slate-500 text-[10px]">
-                      <span className="text-emerald-400 font-bold flex flex-col items-center gap-0.5">
-                        <Activity className="w-3.5 h-3.5" />
-                        Queue
-                      </span>
-                      <span className="flex flex-col items-center gap-0.5">
-                        <MapPin className="w-3.5 h-3.5" />
-                        Map
-                      </span>
-                      <span className="flex flex-col items-center gap-0.5">
-                        <Clock className="w-3.5 h-3.5" />
-                        SLA Log
-                      </span>
-                    </div>
-                  </div>
+                      {/* Floating Callout 2: Haversine Geo Proximity (Right) */}
+                      <motion.div
+                        initial={{ opacity: 0, x: 20 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={{ delay: 0.25, duration: 0.35 }}
+                        className="hidden sm:flex absolute -right-8 lg:-right-12 bottom-28 items-center gap-3 p-3 rounded-2xl bg-white/95 dark:bg-slate-900/95 border border-teal-500/30 shadow-xl shadow-teal-500/10 backdrop-blur-md max-w-[210px] pointer-events-none"
+                      >
+                        <div className="w-8 h-8 rounded-xl bg-teal-500/20 text-teal-600 dark:text-teal-400 flex items-center justify-center shrink-0">
+                          <Navigation className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <div className="text-[11px] font-black text-slate-900 dark:text-white leading-tight">
+                            Haversine GPS
+                          </div>
+                          <div className="text-[10px] text-teal-600 dark:text-teal-400 font-bold">
+                            4.2 km &amp; 3.5 km Badges
+                          </div>
+                          <div className="text-[9px] text-slate-500 dark:text-slate-400">
+                            Turn-by-turn routing
+                          </div>
+                        </div>
+                      </motion.div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                {/* Subtitle / Active Role Info Card */}
+                <div className="mt-4 w-full p-3 rounded-2xl bg-white/70 dark:bg-slate-900/60 border border-slate-200/80 dark:border-white/10 text-center backdrop-blur-md">
+                  <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                    {phoneRole === "uo" ? (
+                      <>
+                        <strong className="text-teal-700 dark:text-teal-300 font-bold">Unit Officer Mode:</strong>{" "}
+                        Supervising Varanasi unit • Pattern AI &amp; load-balanced field dispatch.
+                      </>
+                    ) : (
+                      <>
+                        <strong className="text-emerald-700 dark:text-emerald-300 font-bold">Field Officer Mode:</strong>{" "}
+                        Road division execution • GPS proximity triage &amp; geo-stamped photo proof.
+                      </>
+                    )}
+                  </p>
                 </div>
               </div>
             </div>
@@ -472,96 +451,162 @@ export default function UoFoAppPage() {
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-10">
             {/* Unit Officer Lens */}
-            <div className="relative group bg-white/80 dark:bg-slate-900/40 rounded-3xl p-7 sm:p-9 border border-teal-500/30 dark:border-teal-500/20 backdrop-blur-xl shadow-xl shadow-slate-200/50 dark:shadow-none hover:border-teal-500/50 transition-all duration-300">
-              <div className="flex items-center justify-between mb-6">
-                <div className="w-14 h-14 rounded-2xl bg-teal-500/15 border border-teal-500/30 flex items-center justify-center text-teal-600 dark:text-teal-300 shadow-inner">
-                  <Briefcase className="w-7 h-7" />
+            <div className="relative group bg-white/80 dark:bg-slate-900/40 rounded-3xl p-7 sm:p-9 border border-teal-500/30 dark:border-teal-500/20 backdrop-blur-xl shadow-xl shadow-slate-200/50 dark:shadow-none hover:border-teal-500/50 transition-all duration-300 flex flex-col justify-between">
+              <div>
+                <div className="flex items-center justify-between mb-6">
+                  <div className="w-14 h-14 rounded-2xl bg-teal-500/15 border border-teal-500/30 flex items-center justify-center text-teal-600 dark:text-teal-300 shadow-inner">
+                    <Briefcase className="w-7 h-7" />
+                  </div>
+                  <span className="text-[11px] font-black uppercase tracking-wider px-3 py-1 rounded-full bg-teal-500/10 text-teal-800 dark:text-teal-300 border border-teal-500/30">
+                    Supervisory &amp; Audit Authority
+                  </span>
                 </div>
-                <span className="text-[11px] font-black uppercase tracking-wider px-3 py-1 rounded-full bg-teal-500/10 text-teal-800 dark:text-teal-300 border border-teal-500/30">
-                  Supervisory &amp; Audit Authority
-                </span>
-              </div>
 
-              <h3 className="text-2xl font-black text-slate-900 dark:text-white mb-3">
-                Unit Officer (UO) Workspace
-              </h3>
-              <p className="text-slate-600 dark:text-slate-300 text-sm leading-relaxed mb-6">
-                Directly manages department-specific civic tickets across their jurisdiction. Acting as the
-                quality verification gate, the Unit Officer approves legitimate complaints, dispatches field personnel,
-                and signs off on completed repairs.
-              </p>
+                <h3 className="text-2xl font-black text-slate-900 dark:text-white mb-3">
+                  Unit Officer (UO) Workspace
+                </h3>
+                <p className="text-slate-600 dark:text-slate-300 text-sm leading-relaxed mb-6">
+                  Directly manages department-specific civic tickets across their jurisdiction. Acting as the
+                  quality verification gate, the Unit Officer approves legitimate complaints, dispatches field personnel,
+                  and signs off on completed repairs.
+                </p>
 
-              <div className="space-y-3.5">
-                <div className="flex items-start gap-3 bg-slate-50 dark:bg-white/[0.02] p-3.5 rounded-2xl border border-slate-200/70 dark:border-white/5">
-                  <CheckCircle2 className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" />
-                  <span className="text-xs sm:text-sm text-slate-700 dark:text-slate-300">
-                    <strong className="text-slate-900 dark:text-white">Complaint Triage &amp; Assessment:</strong> Validate citizen evidence, assess urgency, or reject out-of-scope tickets with transparent justification.
-                  </span>
+                {/* Visual Screenshot Preview Card */}
+                <div className="mb-6 p-4 rounded-2xl bg-gradient-to-br from-teal-500/5 via-slate-100/60 to-emerald-500/5 dark:from-teal-950/30 dark:via-slate-900/50 dark:to-emerald-950/20 border border-teal-500/25 flex flex-col sm:flex-row items-center gap-5">
+                  <div className="w-36 sm:w-44 shrink-0 transition-transform duration-300 group-hover:scale-105">
+                    <Image
+                      src="/uo-dashboard.png"
+                      alt="Unit Officer Dashboard Screen"
+                      width={400}
+                      height={500}
+                      className="w-full h-auto object-contain drop-shadow-[0_12px_24px_rgba(20,184,166,0.25)] select-none pointer-events-none"
+                    />
+                  </div>
+                  <div className="space-y-2.5 text-xs flex-1">
+                    <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-white text-xs">
+                      <Sparkles className="w-3.5 h-3.5 text-teal-500" />
+                      <span>On-Screen Superpowers</span>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-white/80 dark:bg-slate-950/70 border border-slate-200/80 dark:border-white/5 space-y-0.5">
+                      <div className="font-bold text-slate-900 dark:text-white text-[11px]">Trend Analyser AI</div>
+                      <p className="text-slate-500 dark:text-slate-400 text-[10px] leading-snug">
+                        Instant cluster detection: 67% Duplicates, 6 Geo Hotspots, and 8 SLA Risk alerts.
+                      </p>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-white/80 dark:bg-slate-950/70 border border-slate-200/80 dark:border-white/5 space-y-0.5">
+                      <div className="font-bold text-slate-900 dark:text-white text-[11px]">Intelligent Allocation</div>
+                      <p className="text-slate-500 dark:text-slate-400 text-[10px] leading-snug">
+                        Monitors active field personnel workload (e.g. Rohit Gupta @ 60% Load) to prevent backlog.
+                      </p>
+                    </div>
+                  </div>
                 </div>
-                <div className="flex items-start gap-3 bg-slate-50 dark:bg-white/[0.02] p-3.5 rounded-2xl border border-slate-200/70 dark:border-white/5">
-                  <CheckCircle2 className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" />
-                  <span className="text-xs sm:text-sm text-slate-700 dark:text-slate-300">
-                    <strong className="text-slate-900 dark:text-white">Smart Dispatch &amp; Reassignment:</strong> Assign issues to qualified Field Officers based on specialization (Road, Water, Drainage, Sanitation, Electricity).
-                  </span>
-                </div>
-                <div className="flex items-start gap-3 bg-slate-50 dark:bg-white/[0.02] p-3.5 rounded-2xl border border-slate-200/70 dark:border-white/5">
-                  <CheckCircle2 className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" />
-                  <span className="text-xs sm:text-sm text-slate-700 dark:text-slate-300">
-                    <strong className="text-slate-900 dark:text-white">Haversine Distance Audit:</strong> Evaluate mathematically computed physical proximity between officer location and incident coordinates.
-                  </span>
-                </div>
-                <div className="flex items-start gap-3 bg-slate-50 dark:bg-white/[0.02] p-3.5 rounded-2xl border border-slate-200/70 dark:border-white/5">
-                  <CheckCircle2 className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" />
-                  <span className="text-xs sm:text-sm text-slate-700 dark:text-slate-300">
-                    <strong className="text-slate-900 dark:text-white">Rework Loops &amp; Escalation:</strong> Reject substandard repair evidence with required revisions or escalate overdue breaches to City Admin.
-                  </span>
+
+                <div className="space-y-3.5">
+                  <div className="flex items-start gap-3 bg-slate-50 dark:bg-white/[0.02] p-3.5 rounded-2xl border border-slate-200/70 dark:border-white/5">
+                    <CheckCircle2 className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" />
+                    <span className="text-xs sm:text-sm text-slate-700 dark:text-slate-300">
+                      <strong className="text-slate-900 dark:text-white">Complaint Triage &amp; Assessment:</strong> Validate citizen evidence, assess urgency, or reject out-of-scope tickets with transparent justification.
+                    </span>
+                  </div>
+                  <div className="flex items-start gap-3 bg-slate-50 dark:bg-white/[0.02] p-3.5 rounded-2xl border border-slate-200/70 dark:border-white/5">
+                    <CheckCircle2 className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" />
+                    <span className="text-xs sm:text-sm text-slate-700 dark:text-slate-300">
+                      <strong className="text-slate-900 dark:text-white">Smart Dispatch &amp; Reassignment:</strong> Assign issues to qualified Field Officers based on specialization (Road, Water, Drainage, Sanitation, Electricity).
+                    </span>
+                  </div>
+                  <div className="flex items-start gap-3 bg-slate-50 dark:bg-white/[0.02] p-3.5 rounded-2xl border border-slate-200/70 dark:border-white/5">
+                    <CheckCircle2 className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" />
+                    <span className="text-xs sm:text-sm text-slate-700 dark:text-slate-300">
+                      <strong className="text-slate-900 dark:text-white">Haversine Distance Audit:</strong> Evaluate mathematically computed physical proximity between officer location and incident coordinates.
+                    </span>
+                  </div>
+                  <div className="flex items-start gap-3 bg-slate-50 dark:bg-white/[0.02] p-3.5 rounded-2xl border border-slate-200/70 dark:border-white/5">
+                    <CheckCircle2 className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" />
+                    <span className="text-xs sm:text-sm text-slate-700 dark:text-slate-300">
+                      <strong className="text-slate-900 dark:text-white">Rework Loops &amp; Escalation:</strong> Reject substandard repair evidence with required revisions or escalate overdue breaches to City Admin.
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
 
             {/* Field Officer Lens */}
-            <div className="relative group bg-white/80 dark:bg-slate-900/40 rounded-3xl p-7 sm:p-9 border border-emerald-500/30 dark:border-emerald-500/20 backdrop-blur-xl shadow-xl shadow-slate-200/50 dark:shadow-none hover:border-emerald-500/50 transition-all duration-300">
-              <div className="flex items-center justify-between mb-6">
-                <div className="w-14 h-14 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-600 dark:text-emerald-300 shadow-inner">
-                  <Wrench className="w-7 h-7" />
+            <div className="relative group bg-white/80 dark:bg-slate-900/40 rounded-3xl p-7 sm:p-9 border border-emerald-500/30 dark:border-emerald-500/20 backdrop-blur-xl shadow-xl shadow-slate-200/50 dark:shadow-none hover:border-emerald-500/50 transition-all duration-300 flex flex-col justify-between">
+              <div>
+                <div className="flex items-center justify-between mb-6">
+                  <div className="w-14 h-14 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-600 dark:text-emerald-300 shadow-inner">
+                    <Wrench className="w-7 h-7" />
+                  </div>
+                  <span className="text-[11px] font-black uppercase tracking-wider px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 border border-emerald-500/30">
+                    On-Ground Repair Execution
+                  </span>
                 </div>
-                <span className="text-[11px] font-black uppercase tracking-wider px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 border border-emerald-500/30">
-                  On-Ground Repair Execution
-                </span>
-              </div>
 
-              <h3 className="text-2xl font-black text-slate-900 dark:text-white mb-3">
-                Field Officer (FO) Workspace
-              </h3>
-              <p className="text-slate-600 dark:text-slate-300 text-sm leading-relaxed mb-6">
-                The frontline operatives executing hands-on municipal interventions. Utilizing mobile hardware
-                (camera, high-accuracy GPS), field officers locate issues, log progress, and record verified resolution proof.
-              </p>
+                <h3 className="text-2xl font-black text-slate-900 dark:text-white mb-3">
+                  Field Officer (FO) Workspace
+                </h3>
+                <p className="text-slate-600 dark:text-slate-300 text-sm leading-relaxed mb-6">
+                  The frontline operatives executing hands-on municipal interventions. Utilizing mobile hardware
+                  (camera, high-accuracy GPS), field officers locate issues, log progress, and record verified resolution proof.
+                </p>
 
-              <div className="space-y-3.5">
-                <div className="flex items-start gap-3 bg-slate-50 dark:bg-white/[0.02] p-3.5 rounded-2xl border border-slate-200/70 dark:border-white/5">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                  <span className="text-xs sm:text-sm text-slate-700 dark:text-slate-300">
-                    <strong className="text-slate-900 dark:text-white">Prioritized Task Queue:</strong> View assigned tickets ordered dynamically by remaining SLA time, priority, and geographical proximity.
-                  </span>
+                {/* Visual Screenshot Preview Card */}
+                <div className="mb-6 p-4 rounded-2xl bg-gradient-to-br from-emerald-500/5 via-slate-100/60 to-teal-500/5 dark:from-emerald-950/30 dark:via-slate-900/50 dark:to-teal-950/20 border border-emerald-500/25 flex flex-col sm:flex-row items-center gap-5">
+                  <div className="w-36 sm:w-44 shrink-0 transition-transform duration-300 group-hover:scale-105">
+                    <Image
+                      src="/fo-dashboard.png"
+                      alt="Field Officer Dashboard Screen"
+                      width={400}
+                      height={500}
+                      className="w-full h-auto object-contain drop-shadow-[0_12px_24px_rgba(16,185,129,0.25)] select-none pointer-events-none"
+                    />
+                  </div>
+                  <div className="space-y-2.5 text-xs flex-1">
+                    <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-white text-xs">
+                      <Sparkles className="w-3.5 h-3.5 text-emerald-500" />
+                      <span>On-Screen Superpowers</span>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-white/80 dark:bg-slate-950/70 border border-slate-200/80 dark:border-white/5 space-y-0.5">
+                      <div className="font-bold text-slate-900 dark:text-white text-[11px]">Dynamic Task Overview</div>
+                      <p className="text-slate-500 dark:text-slate-400 text-[10px] leading-snug">
+                        Live breakdown of Assigned, In Progress, Pending, Rework, and 4 Overdue SLA Breaches.
+                      </p>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-white/80 dark:bg-slate-950/70 border border-slate-200/80 dark:border-white/5 space-y-0.5">
+                      <div className="font-bold text-slate-900 dark:text-white text-[11px]">Haversine Proximity Badges</div>
+                      <p className="text-slate-500 dark:text-slate-400 text-[10px] leading-snug">
+                        Immediate distance calculation (4.2 km Lanka, 3.5 km Godowlia) with direct navigation.
+                      </p>
+                    </div>
+                  </div>
                 </div>
-                <div className="flex items-start gap-3 bg-slate-50 dark:bg-white/[0.02] p-3.5 rounded-2xl border border-slate-200/70 dark:border-white/5">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                  <span className="text-xs sm:text-sm text-slate-700 dark:text-slate-300">
-                    <strong className="text-slate-900 dark:text-white">Turn-by-Turn GPS Guidance:</strong> Direct map navigation straight to the citizen&apos;s reported coordinates to eliminate search delays.
-                  </span>
-                </div>
-                <div className="flex items-start gap-3 bg-slate-50 dark:bg-white/[0.02] p-3.5 rounded-2xl border border-slate-200/70 dark:border-white/5">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                  <span className="text-xs sm:text-sm text-slate-700 dark:text-slate-300">
-                    <strong className="text-slate-900 dark:text-white">Mandatory Dual-Photo Evidence:</strong> In-app camera integration capturing Before-Work and After-Work photographic verification.
-                  </span>
-                </div>
-                <div className="flex items-start gap-3 bg-slate-50 dark:bg-white/[0.02] p-3.5 rounded-2xl border border-slate-200/70 dark:border-white/5">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                  <span className="text-xs sm:text-sm text-slate-700 dark:text-slate-300">
-                    <strong className="text-slate-900 dark:text-white">Automated Geostamping:</strong> Background GPS coordinate capture attached to photo submissions for cryptographic and spatial integrity.
-                  </span>
+
+                <div className="space-y-3.5">
+                  <div className="flex items-start gap-3 bg-slate-50 dark:bg-white/[0.02] p-3.5 rounded-2xl border border-slate-200/70 dark:border-white/5">
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                    <span className="text-xs sm:text-sm text-slate-700 dark:text-slate-300">
+                      <strong className="text-slate-900 dark:text-white">Prioritized Task Queue:</strong> View assigned tickets ordered dynamically by remaining SLA time, priority, and geographical proximity.
+                    </span>
+                  </div>
+                  <div className="flex items-start gap-3 bg-slate-50 dark:bg-white/[0.02] p-3.5 rounded-2xl border border-slate-200/70 dark:border-white/5">
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                    <span className="text-xs sm:text-sm text-slate-700 dark:text-slate-300">
+                      <strong className="text-slate-900 dark:text-white">Turn-by-Turn GPS Guidance:</strong> Direct map navigation straight to the citizen&apos;s reported coordinates to eliminate search delays.
+                    </span>
+                  </div>
+                  <div className="flex items-start gap-3 bg-slate-50 dark:bg-white/[0.02] p-3.5 rounded-2xl border border-slate-200/70 dark:border-white/5">
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                    <span className="text-xs sm:text-sm text-slate-700 dark:text-slate-300">
+                      <strong className="text-slate-900 dark:text-white">Mandatory Dual-Photo Evidence:</strong> In-app camera integration capturing Before-Work and After-Work photographic verification.
+                    </span>
+                  </div>
+                  <div className="flex items-start gap-3 bg-slate-50 dark:bg-white/[0.02] p-3.5 rounded-2xl border border-slate-200/70 dark:border-white/5">
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                    <span className="text-xs sm:text-sm text-slate-700 dark:text-slate-300">
+                      <strong className="text-slate-900 dark:text-white">Automated Geostamping:</strong> Background GPS coordinate capture attached to photo submissions for cryptographic and spatial integrity.
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
