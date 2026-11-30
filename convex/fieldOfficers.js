@@ -1,7 +1,8 @@
 import { requireApprovedFieldOfficer } from './officerAuth';
-import { v } from 'convex/values';
+import { v, ConvexError } from 'convex/values';
 import { mutation, query } from './_generated/server';
 import { auditIssueActionMobile } from './mobileAuditLogger';
+import { SITE_VISIT_POLICY } from './lib/siteVisitConfig';
 
 export const getFieldOfficerByUserId = query({
   args: { userId: v.id('users') },
@@ -216,9 +217,26 @@ export const startWork = mutation({
   },
 
   handler: async (ctx, args) => {
-    await requireApprovedFieldOfficer(ctx, args.userId);
+    const officerProfile = await requireApprovedFieldOfficer(ctx, args.userId);
     const issue = await ctx.db.get(args.issueId);
     if (!issue) throw new Error('Issue not found');
+
+    if (SITE_VISIT_POLICY.ENFORCE_CHECKIN_FOR_WORK) {
+      const issueVisits = await ctx.db
+        .query('fieldVisits')
+        .withIndex('by_issue', (q) => q.eq('issueId', args.issueId))
+        .collect();
+      const hasValidVisit = issueVisits.some(
+        (visit) =>
+          visit.fieldOfficerId === officerProfile._id &&
+          (visit.status === 'active' || visit.status === 'completed')
+      );
+      if (!hasValidVisit) {
+        throw new ConvexError(
+          'Site check-in is required before starting work on this issue.'
+        );
+      }
+    }
 
     const fieldOfficer = await ctx.db.get(args.userId);
     if (!fieldOfficer) throw new Error('Field Officer not found');
@@ -323,9 +341,29 @@ export const submitFieldOfficerWork = mutation({
   },
 
   handler: async (ctx, args) => {
-    await requireApprovedFieldOfficer(ctx, args.userId);
+    const officerProfile = await requireApprovedFieldOfficer(ctx, args.userId);
     const issue = await ctx.db.get(args.issueId);
     if (!issue) throw new Error('Issue not found');
+
+    if (SITE_VISIT_POLICY.ENFORCE_CHECKOUT_FOR_SUBMISSION) {
+      const issueVisits = await ctx.db
+        .query('fieldVisits')
+        .withIndex('by_issue', (q) => q.eq('issueId', args.issueId))
+        .collect();
+      const officerVisits = issueVisits.filter(
+        (visit) => visit.fieldOfficerId === officerProfile._id
+      );
+      if (officerVisits.some((visit) => visit.status === 'active')) {
+        throw new ConvexError(
+          'Please complete your active site check-out before submitting work.'
+        );
+      }
+      if (!officerVisits.some((visit) => visit.status === 'completed')) {
+        throw new ConvexError(
+          'At least one completed site visit is required before submitting resolution work.'
+        );
+      }
+    }
 
     const fieldOfficer = await ctx.db.get(args.fieldOfficerId);
     if (!fieldOfficer) throw new Error('Field Officer not found');

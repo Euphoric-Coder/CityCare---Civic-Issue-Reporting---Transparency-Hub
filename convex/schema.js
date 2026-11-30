@@ -558,6 +558,63 @@ export default defineSchema({
     .index("by_updated_by", ["updatedBy"])
     .index("by_role", ["role"]),
 
+  fieldVisits: defineTable({
+    issueId: v.id("issues"),
+    fieldOfficerId: v.id("fieldOfficers"),
+    fieldOfficerUserId: v.optional(v.id("users")),
+
+    checkInTime: v.number(),
+    checkInLatitude: v.number(),
+    checkInLongitude: v.number(),
+    checkInAccuracy: v.number(),
+    checkInDistance: v.number(),
+
+    checkOutTime: v.optional(v.number()),
+    checkOutLatitude: v.optional(v.number()),
+    checkOutLongitude: v.optional(v.number()),
+    checkOutAccuracy: v.optional(v.number()),
+    checkOutDistance: v.optional(v.number()),
+
+    duration: v.optional(v.number()),
+
+    status: v.union(
+      v.literal("active"),
+      v.literal("completed"),
+      v.literal("cancelled"),
+    ),
+
+    verificationStatus: v.union(
+      v.literal("verified"),
+      v.literal("requires_review"),
+    ),
+
+    exceptionReason: v.optional(v.string()),
+    cancellationReason: v.optional(v.string()),
+
+    isExceptionVisit: v.optional(v.boolean()),
+    isMockedCheckIn: v.optional(v.boolean()),
+    isMockedCheckOut: v.optional(v.boolean()),
+    cancelledByUserId: v.optional(v.id("users")),
+    cancelledByRole: v.optional(
+      v.union(
+        v.literal("field_officer"),
+        v.literal("unit_officer"),
+        v.literal("admin"),
+        v.literal("city_admin"),
+        v.literal("citizen"),
+        v.literal("system"),
+      ),
+    ),
+
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_issue", ["issueId"])
+    .index("by_officer", ["fieldOfficerId"])
+    .index("by_officer_status", ["fieldOfficerId", "status"])
+    .index("by_issue_status", ["issueId", "status"])
+    .index("by_officer_user", ["fieldOfficerUserId"]),
+
   notifications: defineTable({
     userId: v.string(),
     issueId: v.optional(v.id("issues")),

@@ -8,6 +8,7 @@ import { internal } from "./_generated/api";
 import { Redis } from "@upstash/redis";
 import { Ratelimit } from "@upstash/ratelimit";
 import { auditIssueAction } from "./lib/auditLogger";
+import { autoCloseActiveVisitForIssue } from "./fieldVisits";
 
 const CATEGORY_PREFIX = {
   road: "RD",
@@ -428,6 +429,13 @@ export const withdrawIssue = mutation({
       withdrawalCategory: args.withdrawalCategory,
     });
 
+    await autoCloseActiveVisitForIssue(ctx, {
+      issue: { ...issue, status: "withdrawn" },
+      reason: "Automatically cancelled: issue withdrawn by citizen.",
+      performedByUserId: args.userId,
+      performerRole: "citizen",
+    });
+
     // Add timeline entry
     await ctx.db.insert("issueUpdates", {
       issueId: args.issueId,
@@ -519,6 +527,13 @@ export const reopenIssue = mutation({
       reopenCount: (issue.reopenCount || 0) + 1,
       reopenReason: args.reason,
       reopenCategory: args.category,
+    });
+
+    await autoCloseActiveVisitForIssue(ctx, {
+      issue: { ...issue, status: "reopened" },
+      reason: "Automatically cancelled: issue reopened.",
+      performedByUserId: args.userId,
+      performerRole: "citizen",
     });
 
     // Adds the Issue Update for reopening with reason and category details

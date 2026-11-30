@@ -6,6 +6,7 @@ import {
   checkAndAwardCitizenBadges,
 } from "../lib/gamificationAwards";
 import { auditIssueActionMobile } from "./mobileAuditLogger";
+import { autoCloseActiveVisitForIssue } from "./fieldVisits";
 
 export const getUnitOfficerByUserId = query({
   args: { userId: v.id("users") },
@@ -478,6 +479,13 @@ export const rejectIssue = mutation({
       });
     }
 
+    await autoCloseActiveVisitForIssue(ctx, {
+      issue: { ...issue, status: "rejected" },
+      reason: "Automatically cancelled: issue rejected by Unit Officer.",
+      performedByUserId: args.rejectedBy,
+      performerRole: "unit_officer",
+    });
+
     if (args.status === "reopened") {
       // Add the Issue Timeline Update for reopened issue
       await ctx.db.insert("issueUpdates", {
@@ -780,6 +788,18 @@ export const assignIssueToFieldOfficer = mutation({
       currentActiveIssues: updatedAssignedIssues.length,
     });
 
+    if (
+      (args.isReassign && previousFOId && previousFOId !== fieldOfficer.userId) ||
+      (issue.assignedFieldOfficer && issue.assignedFieldOfficer !== fieldOfficer.userId)
+    ) {
+      await autoCloseActiveVisitForIssue(ctx, {
+        issue,
+        reason: "Automatically cancelled: issue reassigned to another Field Officer.",
+        performedByUserId: args.assignedBy,
+        performerRole: "unit_officer",
+      });
+    }
+
     // Custom Issue Update Comment for assigned issue
     const comment = args.isReassign
       ? `Issue reassigned from ${
@@ -930,6 +950,13 @@ export const approveIssueResolution = mutation({
       resolvedAt: now,
     });
 
+    await autoCloseActiveVisitForIssue(ctx, {
+      issue: { ...issue, status: "resolved" },
+      reason: "Automatically cancelled: issue resolution approved by Unit Officer.",
+      performedByUserId: args.updatedBy,
+      performerRole: "unit_officer",
+    });
+
     // Add issue update
     await ctx.db.insert("issueUpdates", {
       issueId: args.issueId,
@@ -1066,6 +1093,14 @@ export const requestRework = mutation({
       reworkNote: args.note.trim(),
       reworkReasons: args.reasons || [],
       lastReworkRequestedAt: now,
+    });
+
+    await autoCloseActiveVisitForIssue(ctx, {
+      issue: { ...issue, status: "rework_required" },
+      reason:
+        "Automatically cancelled: issue returned for rework; initiate a new site visit for rework.",
+      performedByUserId: args.updatedBy,
+      performerRole: "unit_officer",
     });
 
     // Add issue update in issue timeline
@@ -1338,6 +1373,13 @@ export const rejectDuplicateIssues = mutation({
         assignedFieldOfficer: null,
       });
 
+      await autoCloseActiveVisitForIssue(ctx, {
+        issue: { ...issue, status: "rejected" },
+        reason: "Automatically cancelled: duplicate issue rejected by Unit Officer.",
+        performedByUserId: args.rejectedBy,
+        performerRole: "unit_officer",
+      });
+
       await ctx.db.insert("issueUpdates", {
         issueId,
         status: "rejected",
@@ -1448,6 +1490,13 @@ export const reopenIssue = mutation({
       reopenCategory: args.category,
     });
 
+    await autoCloseActiveVisitForIssue(ctx, {
+      issue: { ...issue, status: "reopened" },
+      reason: "Automatically cancelled: issue reopened by Unit Officer.",
+      performedByUserId: args.userId,
+      performerRole: "unit_officer",
+    });
+
     // Adds the Issue Update for reopening with reason and category details
     await ctx.db.insert("issueUpdates", {
       issueId: args.issueId,
@@ -1542,6 +1591,13 @@ export const closeIssue = mutation({
       status: "closed",
       closedAt: now,
       closedBy: args.userId,
+    });
+
+    await autoCloseActiveVisitForIssue(ctx, {
+      issue: { ...issue, status: "closed" },
+      reason: "Automatically cancelled: issue closed by Unit Officer.",
+      performedByUserId: args.userId,
+      performerRole: "unit_officer",
     });
 
     // Add Issue Timeline Update

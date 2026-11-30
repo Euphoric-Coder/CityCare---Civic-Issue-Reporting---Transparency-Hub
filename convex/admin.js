@@ -1,6 +1,7 @@
 import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
 import { auditIssueAction } from "./lib/auditLogger";
+import { autoCloseActiveVisitForIssue } from "./fieldVisits";
 
 // Helper function to resolve the admin's database user ID (v.id("users"))
 async function resolveAdminUserId(ctx, adminUserIdStr) {
@@ -1115,6 +1116,19 @@ export const adminAssignIssue = mutation({
         status: "assigned",
       });
 
+      if (
+        issue.assignedFieldOfficer &&
+        issue.assignedFieldOfficer !== args.officerUserId
+      ) {
+        await autoCloseActiveVisitForIssue(ctx, {
+          issue,
+          reason:
+            "Automatically cancelled: Field Officer reassigned by Administrator.",
+          performedByUserId: adminDbId,
+          performerRole: "admin",
+        });
+      }
+
       const assignedIssues = fo.assignedIssueIds || [];
       if (!assignedIssues.includes(args.issueId)) {
         const updated = [...assignedIssues, args.issueId];
@@ -1277,6 +1291,16 @@ export const adminReassignIssue = mutation({
         assignedFieldOfficer: keepFieldOfficer,
       });
 
+      if (issue.assignedFieldOfficer && !keepFieldOfficer) {
+        await autoCloseActiveVisitForIssue(ctx, {
+          issue,
+          reason:
+            "Automatically cancelled: incompatible Field Officer assignment cleared during Unit Officer reassignment.",
+          performedByUserId: adminDbId,
+          performerRole: "admin",
+        });
+      }
+
       const activeIssues = newUO.activeIssueIds || [];
       if (!activeIssues.includes(args.issueId)) {
         await ctx.db.patch(newUO._id, {
@@ -1394,6 +1418,16 @@ export const adminReassignIssue = mutation({
         assignedFieldOfficer: args.newOfficerUserId,
       });
 
+      if (oldOfficerUserId && oldOfficerUserId !== args.newOfficerUserId) {
+        await autoCloseActiveVisitForIssue(ctx, {
+          issue,
+          reason:
+            "Automatically cancelled: Field Officer reassigned by Administrator.",
+          performedByUserId: adminDbId,
+          performerRole: "admin",
+        });
+      }
+
       const assignedIssues = newFO.assignedIssueIds || [];
       if (!assignedIssues.includes(args.issueId)) {
         const updated = [...assignedIssues, args.issueId];
@@ -1480,6 +1514,13 @@ export const adminRejectIssue = mutation({
         rejectedAt: now,
       },
       assignedFieldOfficer: null, // Clear FO assignment
+    });
+
+    await autoCloseActiveVisitForIssue(ctx, {
+      issue: { ...issue, status: "rejected" },
+      reason: "Automatically cancelled: issue rejected by Administrator.",
+      performedByUserId: adminDbId,
+      performerRole: "admin",
     });
 
     // Clean up Unit Officer workload
@@ -1601,6 +1642,13 @@ export const adminRevokeAssignment = mutation({
       await ctx.db.patch(args.issueId, {
         assignedFieldOfficer: null,
         status: "verified",
+      });
+      await autoCloseActiveVisitForIssue(ctx, {
+        issue: { ...issue, status: "verified" },
+        reason:
+          "Automatically cancelled: Field Officer assignment revoked by Administrator.",
+        performedByUserId: adminDbId,
+        performerRole: "admin",
       });
       newStatus = "verified";
     } else if (issue.assignedUnitOfficer) {
@@ -1786,6 +1834,14 @@ export const adminSendForRework = mutation({
       lastReworkRequestedAt: now,
     });
 
+    await autoCloseActiveVisitForIssue(ctx, {
+      issue: { ...issue, status: "rework_required" },
+      reason:
+        "Automatically cancelled: issue returned for rework by Administrator.",
+      performedByUserId: adminDbId,
+      performerRole: "admin",
+    });
+
     // Timeline entry
     await ctx.db.insert("issueUpdates", {
       issueId: args.issueId,
@@ -1873,6 +1929,13 @@ export const adminCloseIssue = mutation({
     await ctx.db.patch(args.issueId, {
       status: "closed",
       closedAt: now,
+    });
+
+    await autoCloseActiveVisitForIssue(ctx, {
+      issue: { ...issue, status: "closed" },
+      reason: "Automatically cancelled: issue closed by Administrator.",
+      performedByUserId: adminDbId,
+      performerRole: "admin",
     });
 
     // Update Field Officer active list -> completed list
@@ -2196,6 +2259,13 @@ export const adminReopenIssue = mutation({
       reopenReason: args.reopenReason,
       // Clear field officer assignment if any (goes back to pending verification)
       assignedFieldOfficer: null,
+    });
+
+    await autoCloseActiveVisitForIssue(ctx, {
+      issue: { ...issue, status: "pending" },
+      reason: "Automatically cancelled: issue reopened by Administrator.",
+      performedByUserId: adminDbId,
+      performerRole: "admin",
     });
 
     // Timeline entry

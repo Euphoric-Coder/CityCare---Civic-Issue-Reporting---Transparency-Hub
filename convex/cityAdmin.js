@@ -19,6 +19,7 @@ import {
   enrichCalculatedDuplicateGroup,
   buildTimeBuckets,
 } from "./lib/cityIssueAnalytics";
+import { autoCloseActiveVisitForIssue } from "./fieldVisits";
 
 const normalizeKey = (val) => (val || "").toLowerCase().trim();
 
@@ -1165,6 +1166,14 @@ export const assignOrReassignUnitOfficer = mutation({
             assignedFieldOfficer: null,
           });
 
+          await autoCloseActiveVisitForIssue(ctx, {
+            issue,
+            reason:
+              "Automatically cancelled: Field Officer assignment cleared due to Unit Officer reassignment.",
+            performedByUserId: args.cityAdminUserId,
+            performerRole: "city_admin",
+          });
+
           // Insert timeline note
           await ctx.db.insert("issueUpdates", {
             issueId: issue._id,
@@ -1326,6 +1335,18 @@ export const assignOrReassignFieldOfficer = mutation({
       status: nextStatus,
     });
 
+    if (
+      previousFieldOfficerUserId &&
+      previousFieldOfficerUserId !== newOfficer.userId
+    ) {
+      await autoCloseActiveVisitForIssue(ctx, {
+        issue: { ...issue, status: nextStatus },
+        reason: "Automatically cancelled: issue reassigned by City Admin.",
+        performedByUserId: args.cityAdminUserId,
+        performerRole: "city_admin",
+      });
+    }
+
     // 4. Create timeline entry
     await ctx.db.insert("issueUpdates", {
       issueId: issue._id,
@@ -1479,6 +1500,16 @@ export const changeIssueClassification = mutation({
 
     await ctx.db.patch(issue._id, updatePayload);
 
+    if (foCleared) {
+      await autoCloseActiveVisitForIssue(ctx, {
+        issue,
+        reason:
+          "Automatically cancelled: Field Officer assignment cleared due to issue reclassification.",
+        performedByUserId: args.cityAdminUserId,
+        performerRole: "city_admin",
+      });
+    }
+
     // Timeline comment
     let comment = `Issue classification updated by City Admin.\nNew Category: ${normalizedCategory}\nNew Department: ${expectedDepartment}\nReason: ${args.reason}`;
     if (uoCleared || foCleared) {
@@ -1623,6 +1654,24 @@ export const overrideIssueStatus = mutation({
       resolvedAt: newStatus === "resolved" ? now : issue.resolvedAt,
       closedAt: newStatus === "closed" ? now : issue.closedAt,
     });
+
+    if (
+      [
+        "closed",
+        "rejected",
+        "withdrawn",
+        "resolved",
+        "pending",
+        "rework_required",
+      ].includes(newStatus)
+    ) {
+      await autoCloseActiveVisitForIssue(ctx, {
+        issue: { ...issue, status: newStatus },
+        reason: `Automatically cancelled: issue status overridden to "${newStatus}" by City Admin.`,
+        performedByUserId: args.cityAdminUserId,
+        performerRole: "city_admin",
+      });
+    }
 
     // Timeline entry
     await ctx.db.insert("issueUpdates", {
