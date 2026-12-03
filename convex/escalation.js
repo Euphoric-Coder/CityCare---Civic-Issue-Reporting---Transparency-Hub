@@ -1,7 +1,7 @@
 import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
 import { auditIssueActionMobile } from "./mobileAuditLogger";
-import { autoCloseActiveVisitForIssue } from "./fieldVisits";
+import { autoCloseActiveVisitForIssue, resolveIssueWorkCycle } from "./fieldVisits";
 
 // Helper function to resolve the admin's database user ID
 async function resolveAdminUserId(ctx, adminUserIdStr) {
@@ -694,8 +694,13 @@ export const reassignIssueOfficer = mutation({
         currentActiveIssues: assigned.length,
       });
 
+      const isFoChanging = Boolean(oldFo && oldFo !== profile.userId);
       await ctx.db.patch(args.issueId, {
         assignedFieldOfficer: profile.userId,
+        workCycle: isFoChanging
+          ? resolveIssueWorkCycle(issue) + 1
+          : resolveIssueWorkCycle(issue),
+        ...(isFoChanging ? { verificationDraft: undefined } : {}),
         escalation: issue.escalation
           ? {
               ...issue.escalation,

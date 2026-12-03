@@ -8,7 +8,7 @@ import { internal } from "./_generated/api";
 import { Redis } from "@upstash/redis";
 import { Ratelimit } from "@upstash/ratelimit";
 import { auditIssueAction } from "./lib/auditLogger";
-import { autoCloseActiveVisitForIssue } from "./fieldVisits";
+import { autoCloseActiveVisitForIssue, resolveIssueWorkCycle } from "./fieldVisits";
 
 const CATEGORY_PREFIX = {
   road: "RD",
@@ -178,6 +178,7 @@ export const internalCreateIssue = internalMutation({
 
       // --- Workflow ---
       status: "pending",
+      workCycle: 1,
 
       assignedUnitOfficer: null,
       assignedFieldOfficer: null,
@@ -527,6 +528,8 @@ export const reopenIssue = mutation({
       reopenCount: (issue.reopenCount || 0) + 1,
       reopenReason: args.reason,
       reopenCategory: args.category,
+      workCycle: resolveIssueWorkCycle(issue) + 1,
+      verificationDraft: undefined,
     });
 
     await autoCloseActiveVisitForIssue(ctx, {

@@ -6,7 +6,7 @@ import {
   checkAndAwardCitizenBadges,
 } from "../lib/gamificationAwards";
 import { auditIssueActionMobile } from "./mobileAuditLogger";
-import { autoCloseActiveVisitForIssue } from "./fieldVisits";
+import { autoCloseActiveVisitForIssue, resolveIssueWorkCycle } from "./fieldVisits";
 
 export const getUnitOfficerByUserId = query({
   args: { userId: v.id("users") },
@@ -749,12 +749,22 @@ export const assignIssueToFieldOfficer = mutation({
       }
     }
 
+    const isFieldOfficerChanging = Boolean(
+      (args.isReassign && previousFOId && previousFOId !== fieldOfficer.userId) ||
+        (issue.assignedFieldOfficer && issue.assignedFieldOfficer !== fieldOfficer.userId),
+    );
+    const nextWorkCycle = isFieldOfficerChanging
+      ? resolveIssueWorkCycle(issue) + 1
+      : resolveIssueWorkCycle(issue);
+
     // Updates the assigned status of the issue
     if (args.isSlaReassign) {
       await ctx.db.patch(args.issueId, {
         status: "assigned",
         // store current FO userId
         assignedFieldOfficer: fieldOfficer.userId,
+        workCycle: nextWorkCycle,
+        ...(isFieldOfficerChanging ? { verificationDraft: undefined } : {}),
         slaDeadline: args.newSLADeadline,
         slaReassignment: {
           reason: args.reassignmentReason,
@@ -771,6 +781,8 @@ export const assignIssueToFieldOfficer = mutation({
         status: "assigned",
         // store current FO userId
         assignedFieldOfficer: fieldOfficer.userId,
+        workCycle: nextWorkCycle,
+        ...(isFieldOfficerChanging ? { verificationDraft: undefined } : {}),
       });
     }
 
@@ -1093,6 +1105,8 @@ export const requestRework = mutation({
       reworkNote: args.note.trim(),
       reworkReasons: args.reasons || [],
       lastReworkRequestedAt: now,
+      workCycle: resolveIssueWorkCycle(issue) + 1,
+      verificationDraft: undefined,
     });
 
     await autoCloseActiveVisitForIssue(ctx, {
@@ -1488,6 +1502,8 @@ export const reopenIssue = mutation({
       reopenCount: (issue.reopenCount || 0) + 1,
       reopenReason: args.reason,
       reopenCategory: args.category,
+      workCycle: resolveIssueWorkCycle(issue) + 1,
+      verificationDraft: undefined,
     });
 
     await autoCloseActiveVisitForIssue(ctx, {

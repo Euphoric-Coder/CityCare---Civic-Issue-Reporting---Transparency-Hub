@@ -19,7 +19,7 @@ import {
   enrichCalculatedDuplicateGroup,
   buildTimeBuckets,
 } from "./lib/cityIssueAnalytics";
-import { autoCloseActiveVisitForIssue } from "./fieldVisits";
+import { autoCloseActiveVisitForIssue, resolveIssueWorkCycle } from "./fieldVisits";
 
 const normalizeKey = (val) => (val || "").toLowerCase().trim();
 
@@ -1164,6 +1164,8 @@ export const assignOrReassignUnitOfficer = mutation({
 
           await ctx.db.patch(issue._id, {
             assignedFieldOfficer: null,
+            workCycle: resolveIssueWorkCycle(issue) + 1,
+            verificationDraft: undefined,
           });
 
           await autoCloseActiveVisitForIssue(ctx, {
@@ -1328,11 +1330,18 @@ export const assignOrReassignFieldOfficer = mutation({
       currentActiveIssues: (newOfficer.currentActiveIssues || 0) + 1,
     });
 
-    // 3. Update issue fields
+    // 3. Update issue fields and advance workCycle if Field Officer changed
     const nextStatus = issue.status === "assigned" ? "in_progress" : issue.status;
+    const isFoChanged = Boolean(
+      previousFieldOfficerUserId && previousFieldOfficerUserId !== newOfficer.userId,
+    );
     await ctx.db.patch(issue._id, {
       assignedFieldOfficer: newOfficer.userId,
       status: nextStatus,
+      workCycle: isFoChanged
+        ? resolveIssueWorkCycle(issue) + 1
+        : resolveIssueWorkCycle(issue),
+      ...(isFoChanged ? { verificationDraft: undefined } : {}),
     });
 
     if (
@@ -1496,7 +1505,11 @@ export const changeIssueClassification = mutation({
       department: expectedDepartment,
     };
     if (uoCleared) updatePayload.assignedUnitOfficer = null;
-    if (foCleared) updatePayload.assignedFieldOfficer = null;
+    if (foCleared) {
+      updatePayload.assignedFieldOfficer = null;
+      updatePayload.workCycle = resolveIssueWorkCycle(issue) + 1;
+      updatePayload.verificationDraft = undefined;
+    }
 
     await ctx.db.patch(issue._id, updatePayload);
 
@@ -1649,10 +1662,21 @@ export const overrideIssueStatus = mutation({
 
     const now = Date.now();
 
+    const shouldAdvanceCycle =
+      ["rework_required", "reopened", "pending", "verified"].includes(newStatus) ||
+      (["resolved", "rejected"].includes(currentStatus) &&
+        ["assigned", "in_progress"].includes(newStatus));
+
     await ctx.db.patch(issue._id, {
       status: newStatus,
       resolvedAt: newStatus === "resolved" ? now : issue.resolvedAt,
       closedAt: newStatus === "closed" ? now : issue.closedAt,
+      ...(shouldAdvanceCycle
+        ? {
+            workCycle: resolveIssueWorkCycle(issue) + 1,
+            verificationDraft: undefined,
+          }
+        : {}),
     });
 
     if (

@@ -1,7 +1,7 @@
 import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
 import { auditIssueAction } from "./lib/auditLogger";
-import { autoCloseActiveVisitForIssue } from "./fieldVisits";
+import { autoCloseActiveVisitForIssue, resolveIssueWorkCycle } from "./fieldVisits";
 
 // Helper function to resolve the admin's database user ID (v.id("users"))
 async function resolveAdminUserId(ctx, adminUserIdStr) {
@@ -1111,9 +1111,16 @@ export const adminAssignIssue = mutation({
         throw new Error("Selected Field Officer is currently at maximum workload capacity.");
       }
 
+      const isFoChanging = Boolean(
+        issue.assignedFieldOfficer && issue.assignedFieldOfficer !== args.officerUserId,
+      );
       await ctx.db.patch(args.issueId, {
         assignedFieldOfficer: args.officerUserId,
         status: "assigned",
+        workCycle: isFoChanging
+          ? resolveIssueWorkCycle(issue) + 1
+          : resolveIssueWorkCycle(issue),
+        ...(isFoChanging ? { verificationDraft: undefined } : {}),
       });
 
       if (
@@ -1286,9 +1293,18 @@ export const adminReassignIssue = mutation({
       }
 
       // Assign new officer
+      const isIncompatibleFoCleared = Boolean(
+        issue.assignedFieldOfficer && !keepFieldOfficer,
+      );
       await ctx.db.patch(args.issueId, {
         assignedUnitOfficer: args.newOfficerUserId,
         assignedFieldOfficer: keepFieldOfficer,
+        ...(isIncompatibleFoCleared
+          ? {
+              workCycle: resolveIssueWorkCycle(issue) + 1,
+              verificationDraft: undefined,
+            }
+          : {}),
       });
 
       if (issue.assignedFieldOfficer && !keepFieldOfficer) {
@@ -1414,8 +1430,15 @@ export const adminReassignIssue = mutation({
       }
 
       // Assign new officer
+      const isFoChanging = Boolean(
+        oldOfficerUserId && oldOfficerUserId !== args.newOfficerUserId,
+      );
       await ctx.db.patch(args.issueId, {
         assignedFieldOfficer: args.newOfficerUserId,
+        workCycle: isFoChanging
+          ? resolveIssueWorkCycle(issue) + 1
+          : resolveIssueWorkCycle(issue),
+        ...(isFoChanging ? { verificationDraft: undefined } : {}),
       });
 
       if (oldOfficerUserId && oldOfficerUserId !== args.newOfficerUserId) {
@@ -1642,6 +1665,8 @@ export const adminRevokeAssignment = mutation({
       await ctx.db.patch(args.issueId, {
         assignedFieldOfficer: null,
         status: "verified",
+        workCycle: resolveIssueWorkCycle(issue) + 1,
+        verificationDraft: undefined,
       });
       await autoCloseActiveVisitForIssue(ctx, {
         issue: { ...issue, status: "verified" },
@@ -1832,6 +1857,8 @@ export const adminSendForRework = mutation({
       reworkNote: args.reworkComment.trim(),
       reworkReasons: [args.reworkReason],
       lastReworkRequestedAt: now,
+      workCycle: resolveIssueWorkCycle(issue) + 1,
+      verificationDraft: undefined,
     });
 
     await autoCloseActiveVisitForIssue(ctx, {
@@ -2259,6 +2286,8 @@ export const adminReopenIssue = mutation({
       reopenReason: args.reopenReason,
       // Clear field officer assignment if any (goes back to pending verification)
       assignedFieldOfficer: null,
+      workCycle: resolveIssueWorkCycle(issue) + 1,
+      verificationDraft: undefined,
     });
 
     await autoCloseActiveVisitForIssue(ctx, {
