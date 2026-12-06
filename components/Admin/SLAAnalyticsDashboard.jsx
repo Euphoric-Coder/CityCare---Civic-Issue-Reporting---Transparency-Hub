@@ -1,6 +1,10 @@
-import { useState } from "react";
+import React, { Suspense, useState } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
+
+const SiteVisitAnalyticsDashboard = React.lazy(
+  () => import("../analytics/SiteVisitAnalyticsDashboard")
+);
 import {
   BarChart3,
   TrendingUp,
@@ -23,6 +27,7 @@ import {
 } from "lucide-react";
 
 export default function SLAAnalyticsDashboard({ userId, issues = [], onViewIssue }) {
+  const [analyticsSection, setAnalyticsSection] = useState("sla");
   const [selectedRange, setSelectedRange] = useState(30);
   const [selectedCity, setSelectedCity] = useState("all");
   const [selectedDepartment, setSelectedDepartment] = useState("all");
@@ -30,7 +35,7 @@ export default function SLAAnalyticsDashboard({ userId, issues = [], onViewIssue
   // Call the Convex query reactively when filters change
   const analytics = useQuery(
     api.issueAnalytics.getSystemAdminCitywideTrendAnalytics,
-    userId
+    analyticsSection === "sla" && userId
       ? {
           userId,
           city: selectedCity === "all" ? undefined : selectedCity,
@@ -39,6 +44,46 @@ export default function SLAAnalyticsDashboard({ userId, issues = [], onViewIssue
         }
       : "skip"
   );
+
+  const sectionSwitcher = (
+    <div className="inline-flex flex-wrap gap-1.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-1.5 shadow-sm">
+      <button
+        onClick={() => setAnalyticsSection("sla")}
+        className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+          analyticsSection === "sla"
+            ? "bg-blue-600 text-white"
+            : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+        }`}
+      >
+        Trend &amp; SLA Intelligence
+      </button>
+      <button
+        onClick={() => setAnalyticsSection("site-visits")}
+        className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+          analyticsSection === "site-visits"
+            ? "bg-teal-600 text-white"
+            : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+        }`}
+      >
+        Site Visit &amp; Field Operations
+      </button>
+    </div>
+  );
+
+  if (analyticsSection === "site-visits") {
+    return (
+      <div className="space-y-6">
+        {sectionSwitcher}
+        <Suspense
+          fallback={
+            <div className="h-64 rounded-2xl bg-slate-100 dark:bg-slate-800 animate-pulse" />
+          }
+        >
+          <SiteVisitAnalyticsDashboard role="admin" userId={userId} />
+        </Suspense>
+      </div>
+    );
+  }
 
   const loading = !analytics;
 
@@ -119,6 +164,7 @@ export default function SLAAnalyticsDashboard({ userId, issues = [], onViewIssue
 
   return (
     <div className="space-y-8 animate-in fade-in duration-300">
+      {sectionSwitcher}
       {/* Header Banner */}
       <div className="relative overflow-hidden bg-gradient-to-br from-indigo-600 via-blue-600 to-cyan-500 rounded-3xl p-8 shadow-xl text-white">
         <div className="absolute inset-0 opacity-10 bg-[radial-gradient(circle_at_30%_30%,white,transparent_60%)] pointer-events-none"></div>

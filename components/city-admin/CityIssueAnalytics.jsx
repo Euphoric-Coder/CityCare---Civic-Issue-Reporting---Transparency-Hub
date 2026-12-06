@@ -1,8 +1,12 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
+
+const SiteVisitAnalyticsDashboard = React.lazy(
+  () => import("../analytics/SiteVisitAnalyticsDashboard")
+);
 import {
   BarChart3,
   Copy,
@@ -38,6 +42,7 @@ export default function CityIssueAnalytics({
   onSetDateRange,
   onSelectIssue,
 }) {
+  const [analyticsSection, setAnalyticsSection] = useState("issues");
   const [localRange, setLocalRange] = useState(dateRange || "all");
   const activeRange = localRange || "all";
 
@@ -50,7 +55,9 @@ export default function CityIssueAnalytics({
 
   const analyticsData = useQuery(
     api.cityAdmin.getCityIssueAnalytics,
-    cityAdminUserId ? { cityAdminUserId, range: activeRange } : "skip",
+    analyticsSection === "issues" && cityAdminUserId
+      ? { cityAdminUserId, range: activeRange }
+      : "skip",
   );
 
   const [selectedGroup, setSelectedGroup] = useState(null);
@@ -66,6 +73,46 @@ export default function CityIssueAnalytics({
   useEffect(() => {
     setLocalRange(dateRange || "all");
   }, [dateRange]);
+
+  const sectionSwitcher = (
+    <div className="inline-flex flex-wrap gap-1.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-1.5 shadow-sm">
+      <button
+        onClick={() => setAnalyticsSection("issues")}
+        className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+          analyticsSection === "issues"
+            ? "bg-slate-900 text-white dark:bg-cyan-500 dark:text-slate-950"
+            : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+        }`}
+      >
+        Issue &amp; Duplicate Intelligence
+      </button>
+      <button
+        onClick={() => setAnalyticsSection("site-visits")}
+        className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+          analyticsSection === "site-visits"
+            ? "bg-teal-600 text-white"
+            : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+        }`}
+      >
+        Site Visit &amp; Field Operations
+      </button>
+    </div>
+  );
+
+  if (analyticsSection === "site-visits") {
+    return (
+      <div className="space-y-6">
+        {sectionSwitcher}
+        <Suspense
+          fallback={
+            <div className="h-64 rounded-2xl bg-slate-100 dark:bg-slate-800 animate-pulse" />
+          }
+        >
+          <SiteVisitAnalyticsDashboard role="city_admin" userId={cityAdminUserId} />
+        </Suspense>
+      </div>
+    );
+  }
 
   const isLoading = analyticsData === undefined;
   const isError = analyticsData === null;
@@ -225,6 +272,7 @@ export default function CityIssueAnalytics({
 
   return (
     <div className="space-y-8">
+      {sectionSwitcher}
       {/* 1. Header Banner */}
       <div className="relative overflow-hidden bg-slate-900 border border-slate-800 p-6 md:p-8 rounded-3xl text-white shadow-xl">
         <div className="absolute -right-10 -bottom-10 w-64 h-64 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
