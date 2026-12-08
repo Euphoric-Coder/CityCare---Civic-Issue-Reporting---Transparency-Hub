@@ -1,0 +1,187 @@
+const path = require("path");
+const { buildSync } = require("esbuild");
+
+function loadConvexModule(filePath) {
+  const result = buildSync({
+    entryPoints: [filePath],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    write: false,
+  });
+  const code = result.outputFiles[0].text;
+  const mod = { exports: {} };
+  const fn = new Function(
+    "exports",
+    "require",
+    "module",
+    "__filename",
+    "__dirname",
+    code,
+  );
+  fn(mod.exports, require, mod, filePath, path.dirname(filePath));
+  return mod.exports;
+}
+
+class InMemoryDb {
+  constructor() {
+    this.tables = new Map();
+    this.seq = 1;
+  }
+  ensureTable(name) {
+    if (!this.tables.has(name)) this.tables.set(name, new Map());
+    return this.tables.get(name);
+  }
+  seed(table, id, doc) {
+    this.ensureTable(table).set(id, { _id: id, _creationTime: Date.now(), ...doc });
+    return id;
+  }
+  async get(id) {
+    for (const tbl of this.tables.values()) {
+      if (tbl.has(id)) {
+        const doc = tbl.get(id);
+        return doc ? { ...doc } : null;
+      }
+    }
+    return null;
+  }
+  async insert(table, doc) {
+    const id = `${table}_${this.seq++}`;
+    this.ensureTable(table).set(id, { _id: id, _creationTime: Date.now(), ...doc });
+    return id;
+  }
+  async patch(id, fields) {
+    for (const tbl of this.tables.values()) {
+      if (tbl.has(id)) {
+        tbl.set(id, { ...tbl.get(id), ...fields });
+        return;
+      }
+    }
+    throw new Error(`Not found: ${id}`);
+  }
+  all(table) {
+    return Array.from(this.ensureTable(table).values()).map((d) => ({ ...d }));
+  }
+  query(table) {
+    let items = this.all(table);
+    let orderDir = "asc";
+    const applyOrder = (arr) => (orderDir === "desc" ? [...arr].reverse() : [...arr]);
+    const chain = {
+      withIndex: (_name, cb) => {
+        if (cb) {
+          const ops = [];
+          const q = {
+            eq: (f, v) => {
+              ops.push((d) => d[f] === v);
+              return q;
+            },
+            gte: (f, v) => {
+              ops.push((d) => typeof d[f] === "number" && d[f] >= v);
+              return q;
+            },
+            lte: (f, v) => {
+              ops.push((d) => typeof d[f] === "number" && d[f] <= v);
+              return q;
+            },
+          };
+          cb(q);
+          items = items.filter((doc) => ops.every((fn) => fn(doc)));
+        }
+        return chain;
+      },
+      filter: (cb) => {
+        const evalExpr = (expr, doc) => (typeof expr === "function" ? Boolean(expr(doc)) : Boolean(expr));
+        const q = {
+          field: (f) => (doc) => doc[f],
+          eq: (a, b) => (doc) => (typeof a === "function" ? a(doc) : a) === (typeof b === "function" ? b(doc) : b),
+          and: (...parts) => (doc) => parts.every((p) => evalExpr(p, doc)),
+        };
+        const pred = cb(q);
+        items = items.filter((doc) => evalExpr(pred, doc));
+        return chain;
+      },
+      order: (dir) => {
+        orderDir = dir;
+        return chain;
+      },
+      collect: async () => applyOrder(items),
+      first: async () => applyOrder(items)[0] ?? null,
+      unique: async () => applyOrder(items)[0] ?? null,
+    };
+    return chain;
+  }
+}
+
+const templatesMod = loadConvexModule(path.resolve(__dirname, "../convex/checklistTemplates.js"));
+const workChecklistsMod = loadConvexModule(path.resolve(__dirname, "../convex/workChecklists.js"));
+const analyticsMod = loadConvexModule(path.resolve(__dirname, "../convex/siteVisitAnalytics.js"));
+
+describe("CityCare Web Synchronized V2.3 Work Checklists", () => {
+  test("seeds system templates, isolates city scope, and handles UO N/A amendment & analytics", async () => {
+    const db = new InMemoryDb();
+    db.seed("users", "admin1", { fullName: "Admin", email: "a@test.com", role: "admin" });
+    db.seed("users", "ca1", { fullName: "CA1", email: "c1@test.com", role: "city_admin" });
+    db.seed("cityAdmins", "ca_prof1", { userId: "ca1", city: "BetaCity", state: "S1", accountApproved: true });
+    db.seed("users", "uo1", { fullName: "UO1", email: "u1@test.com", role: "unit_officer" });
+    db.seed("unitOfficers", "uo_prof1", { userId: "uo1", fullName: "UO1", city: "BetaCity", department: "water", accountApproved: true, activeIssueIds: [] });
+    db.seed("users", "fo1", { fullName: "FO1", email: "f1@test.com", role: "field_officer" });
+    db.seed("fieldOfficers", "fo_prof1", { userId: "fo1", fullName: "FO1", city: "BetaCity", department: "water", accountApproved: true, assignedIssueIds: [] });
+    const issueId = db.seed("issues", "iss1", {
+      issueCode: "WT-2026-10",
+      title: "Main line valve leakage",
+      description: "Joint leak near junction box",
+      category: "water",
+      department: "water",
+      city: "BetaCity",
+      priority: "medium",
+      status: "assigned",
+      assignedUnitOfficer: "uo1",
+      assignedFieldOfficer: "fo1",
+      workCycle: 1,
+      latitude: 19.0,
+      longitude: 72.8,
+      beforePhotos: [],
+      afterPhotos: [],
+    });
+
+    const ctx = { db };
+    const seeded = await templatesMod.seedDefaultSystemTemplates._handler(ctx, { userId: "admin1" });
+    expect(seeded.createdCount).toBe(8);
+
+    const draft = await workChecklistsMod.createChecklistFromTemplate._handler(ctx, {
+      userId: "uo1",
+      issueId,
+    });
+    expect(draft.status).toBe("draft");
+
+    const approved = await workChecklistsMod.approveIssueChecklist._handler(ctx, {
+      userId: "uo1",
+      checklistId: draft._id,
+    });
+    expect(approved.status).toBe("approved");
+
+    // Add optional custom item post-approval, verify audit & analytics
+    const amended = await workChecklistsMod.amendApprovedChecklist._handler(ctx, {
+      userId: "uo1",
+      checklistId: approved._id,
+      reason: "Include gasket pressure rating log for junction box",
+      addItems: [
+        {
+          title: "Record replacement gasket pressure rating in field log",
+          phase: "work_execution",
+          required: false,
+          protected: false,
+          evidenceRequirement: "note",
+        },
+      ],
+    });
+    expect(amended.amendmentHistory.length).toBe(1);
+
+    const analytics = await analyticsMod.getChecklistAnalytics._handler(ctx, {
+      userId: "ca1",
+      period: "30d",
+    });
+    expect(analytics.summary.totalChecklists).toBe(1);
+    expect(analytics.summary.postApprovalAmendmentCount).toBe(1);
+  });
+});

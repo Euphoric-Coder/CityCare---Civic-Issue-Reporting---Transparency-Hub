@@ -9,6 +9,7 @@ import {
   Building2,
   Calendar,
   CheckCircle2,
+  ClipboardCheck,
   Clock,
   Compass,
   Database,
@@ -151,6 +152,18 @@ export default function SiteVisitAnalyticsDashboard({ role, userId }) {
     const n = Number(trimmed);
     return Number.isInteger(n) && n >= 1 ? n : undefined;
   }, [workCycleInput]);
+
+  const checklistAnalytics = useQuery(
+    api.siteVisitAnalytics.getChecklistAnalytics,
+    userId
+      ? {
+          userId,
+          city: isSystemAdmin && selectedCity !== "all" ? selectedCity : undefined,
+          category: selectedCategory !== "all" ? selectedCategory : undefined,
+          period: period === "custom" ? "30d" : period,
+        }
+      : "skip"
+  );
 
   const cityAnalytics = useQuery(
     api.siteVisitAnalytics.getCitySiteVisitAnalytics,
@@ -1280,6 +1293,62 @@ export default function SiteVisitAnalyticsDashboard({ role, userId }) {
           </table>
         </div>
       </div>
+
+      {/* V2.3 Work Checklist QA Compliance Panel */}
+      {checklistAnalytics && (
+        <div className="rounded-2xl border border-teal-200/80 dark:border-teal-900/50 bg-white dark:bg-slate-900 p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ClipboardCheck className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+              <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-slate-100">
+                Work Checklist &amp; Resolution QA Intelligence
+              </h3>
+            </div>
+            <span className="text-xs font-bold text-teal-600 dark:text-teal-400">
+              {checklistAnalytics.summary?.totalChecklists ?? 0} Checklists Tracked
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">AI Adoption</div>
+              <div className="text-base font-black text-violet-600 dark:text-violet-400 mt-0.5">
+                {formatRate(checklistAnalytics.summary?.aiAdoptionRate)}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">Mandatory Done</div>
+              <div className="text-base font-black text-emerald-600 dark:text-emerald-400 mt-0.5">
+                {formatRate(checklistAnalytics.summary?.mandatoryCompletionRate)}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">Verified</div>
+              <div className="text-base font-black text-slate-900 dark:text-white mt-0.5">
+                {checklistAnalytics.summary?.verifiedCount ?? 0}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">Blocked Items</div>
+              <div className="text-base font-black text-red-600 dark:text-red-400 mt-0.5">
+                {checklistAnalytics.summary?.blockedTasksCount ?? 0}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">N/A Approved</div>
+              <div className="text-base font-black text-amber-600 dark:text-amber-400 mt-0.5">
+                {checklistAnalytics.summary?.naApprovedCount ?? 0}/
+                {checklistAnalytics.summary?.naRequestedCount ?? 0}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">Amendments</div>
+              <div className="text-base font-black text-slate-900 dark:text-white mt-0.5">
+                {checklistAnalytics.summary?.postApprovalAmendmentCount ?? 0}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Data Quality & Historical Limitations Panel */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 p-5">

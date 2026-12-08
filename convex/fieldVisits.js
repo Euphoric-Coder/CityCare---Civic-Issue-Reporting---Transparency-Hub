@@ -3,10 +3,15 @@ import { mutation, query } from "./_generated/server";
 import { auditIssueActionMobile } from "./mobileAuditLogger";
 import {
   calculateStraightLineDistanceMeters,
-  canTransitionVisitPurpose,
   formatDistance,
   isValidCoordinates,
-  parseCoordinates,
+  parseCoordinates
+} from "./lib/siteVisitConfig";
+import {
+  evaluateChecklistCompliance
+} from "./lib/checklistConfig";
+import {
+  canTransitionVisitPurpose,
   formatVisitDuration,
   getVisitLocationVerificationBadgeLabel,
   getVisitOutcomeLabel,
@@ -29,9 +34,8 @@ import {
   SITE_VISIT_POLICY,
   validateGpsReading,
   VISIT_OUTCOMES,
-  VISIT_PURPOSES,
+  VISIT_PURPOSES
 } from "./lib/siteVisitConfig";
-export { resolveIssueWorkCycle };
 const siteVisitPurposeValidator = v.union(
   v.literal("site_inspection"),
   v.literal("start_work"),
@@ -40,7 +44,7 @@ const siteVisitPurposeValidator = v.union(
   v.literal("follow_up_inspection"),
   v.literal("rework"),
   v.literal("emergency_response"),
-  v.literal("other"),
+  v.literal("other")
 );
 const siteVisitOutcomeValidator = v.union(
   v.literal("inspection_completed"),
@@ -51,18 +55,8 @@ const siteVisitOutcomeValidator = v.union(
   v.literal("manpower_required"),
   v.literal("unable_to_proceed"),
   v.literal("follow_up_required"),
-  v.literal("other"),
+  v.literal("other")
 );
-/**
- * Verifies the optional Convex auth identity (when configured) strictly matches args.userId
- * and returns the user document.
- *
- * SECURITY NOTE (V2.1): Both CityCareMobile and CityCare use plain ConvexProvider without
- * OIDC JWTs or server-verified opaque session tokens on RPC arguments. When ctx.auth identity
- * is present it must match userId; full unauthenticated impersonation protection requires
- * a future coordinated frontend + backend auth migration. Mandatory site visit enforcement
- * does not resolve this upstream authentication limitation.
- */
 async function resolveAuthenticatedUser(ctx, userId) {
   const identity = await ctx.auth?.getUserIdentity?.();
   if (identity && (!identity.subject || identity.subject !== String(userId))) {
@@ -74,19 +68,12 @@ async function resolveAuthenticatedUser(ctx, userId) {
   }
   return user;
 }
-/**
- * Server-side Field Officer authentication and approval verification.
- * Resolves the `fieldOfficers` record exclusively from `userId`, never trusting client IDs.
- */
-export async function resolveApprovedFieldOfficer(ctx, userId) {
+async function resolveApprovedFieldOfficer(ctx, userId) {
   const user = await resolveAuthenticatedUser(ctx, userId);
   if (user.role !== "field_officer") {
     throw new ConvexError("Unauthorized: Field Officer role is required.");
   }
-  const officer = await ctx.db
-    .query("fieldOfficers")
-    .withIndex("by_user", (q) => q.eq("userId", user._id))
-    .unique();
+  const officer = await ctx.db.query("fieldOfficers").withIndex("by_user", (q) => q.eq("userId", user._id)).unique();
   if (!officer) {
     throw new ConvexError("Field Officer profile not found.");
   }
@@ -95,18 +82,12 @@ export async function resolveApprovedFieldOfficer(ctx, userId) {
   }
   return { user, officer };
 }
-/**
- * Server-side Unit Officer authentication and approval verification.
- */
-export async function resolveApprovedUnitOfficer(ctx, userId) {
+async function resolveApprovedUnitOfficer(ctx, userId) {
   const user = await resolveAuthenticatedUser(ctx, userId);
   if (user.role !== "unit_officer") {
     throw new ConvexError("Unauthorized: Unit Officer role is required.");
   }
-  const officer = await ctx.db
-    .query("unitOfficers")
-    .withIndex("by_user", (q) => q.eq("userId", user._id))
-    .unique();
+  const officer = await ctx.db.query("unitOfficers").withIndex("by_user", (q) => q.eq("userId", user._id)).unique();
   if (!officer) {
     throw new ConvexError("Unit Officer profile not found.");
   }
@@ -116,26 +97,14 @@ export async function resolveApprovedUnitOfficer(ctx, userId) {
   return { user, officer };
 }
 function isUnitOfficerInJurisdiction(unitOfficer, issue) {
-  if (
-    issue.assignedUnitOfficer &&
-    issue.assignedUnitOfficer === unitOfficer.userId
-  ) {
+  if (issue.assignedUnitOfficer && issue.assignedUnitOfficer === unitOfficer.userId) {
     return true;
   }
-  const sameCity =
-    typeof issue.city === "string" &&
-    typeof unitOfficer.city === "string" &&
-    issue.city.trim().toLowerCase() === unitOfficer.city.trim().toLowerCase();
+  const sameCity = typeof issue.city === "string" && typeof unitOfficer.city === "string" && issue.city.trim().toLowerCase() === unitOfficer.city.trim().toLowerCase();
   if (!sameCity) return false;
-  const uoDept = String(unitOfficer.department ?? "")
-    .trim()
-    .toLowerCase();
-  const issueCategory = String(issue.category ?? "")
-    .trim()
-    .toLowerCase();
-  const issueDept = String(issue.department ?? "")
-    .trim()
-    .toLowerCase();
+  const uoDept = String(unitOfficer.department ?? "").trim().toLowerCase();
+  const issueCategory = String(issue.category ?? "").trim().toLowerCase();
+  const issueDept = String(issue.department ?? "").trim().toLowerCase();
   return Boolean(uoDept && (uoDept === issueCategory || uoDept === issueDept));
 }
 async function resolveIssueVisitViewer(ctx, userId, issue) {
@@ -150,43 +119,32 @@ async function resolveIssueVisitViewer(ctx, userId, issue) {
       role: "field_officer",
       user,
       fieldOfficer: officer,
-      unitOfficer: null,
+      unitOfficer: null
     };
   }
   if (user.role === "unit_officer") {
     const { officer } = await resolveApprovedUnitOfficer(ctx, userId);
     if (!isUnitOfficerInJurisdiction(officer, issue)) {
-      throw new ConvexError(
-        "Unauthorized: issue is outside your assigned jurisdiction.",
-      );
+      throw new ConvexError("Unauthorized: issue is outside your assigned jurisdiction.");
     }
     return {
       role: "unit_officer",
       user,
       fieldOfficer: null,
-      unitOfficer: officer,
+      unitOfficer: officer
     };
   }
   if (user.role === "city_admin") {
-    const cityAdmin = await ctx.db
-      .query("cityAdmins")
-      .withIndex("by_user", (q) => q.eq("userId", user._id))
-      .unique();
-    const sameCity =
-      cityAdmin &&
-      typeof cityAdmin.city === "string" &&
-      typeof issue.city === "string" &&
-      cityAdmin.city.trim().toLowerCase() === issue.city.trim().toLowerCase();
+    const cityAdmin = await ctx.db.query("cityAdmins").withIndex("by_user", (q) => q.eq("userId", user._id)).unique();
+    const sameCity = cityAdmin && typeof cityAdmin.city === "string" && typeof issue.city === "string" && cityAdmin.city.trim().toLowerCase() === issue.city.trim().toLowerCase();
     if (!sameCity) {
-      throw new ConvexError(
-        "Unauthorized: issue is outside your assigned city.",
-      );
+      throw new ConvexError("Unauthorized: issue is outside your assigned city.");
     }
     return {
       role: "city_admin",
       user,
       fieldOfficer: null,
-      unitOfficer: null,
+      unitOfficer: null
     };
   }
   if (user.role === "admin") {
@@ -194,59 +152,37 @@ async function resolveIssueVisitViewer(ctx, userId, issue) {
       role: "admin",
       user,
       fieldOfficer: null,
-      unitOfficer: null,
+      unitOfficer: null
     };
   }
-  throw new ConvexError(
-    "Unauthorized: site visit history is restricted to authorized officers.",
-  );
+  throw new ConvexError("Unauthorized: site visit history is restricted to authorized officers.");
 }
 async function checkRateLimitCooldown(ctx, officerId, now) {
-  const recent = await ctx.db
-    .query("fieldVisits")
-    .withIndex("by_officer", (q) => q.eq("fieldOfficerId", officerId))
-    .order("desc")
-    .first();
-  if (
-    recent &&
-    now - recent.createdAt < SITE_VISIT_POLICY.VISIT_ACTION_COOLDOWN_MS
-  ) {
+  const recent = await ctx.db.query("fieldVisits").withIndex("by_officer", (q) => q.eq("fieldOfficerId", officerId)).order("desc").first();
+  if (recent && now - recent.createdAt < SITE_VISIT_POLICY.VISIT_ACTION_COOLDOWN_MS) {
     throw new ConvexError(
-      "Please wait a few seconds before submitting another site visit request.",
+      "Please wait a few seconds before submitting another site visit request."
     );
   }
 }
 async function ensureNoConflictingActiveVisit(ctx, officerId, issueId) {
-  const officerActiveVisits = await ctx.db
-    .query("fieldVisits")
-    .withIndex("by_officer_status", (q) =>
-      q.eq("fieldOfficerId", officerId).eq("status", "active"),
-    )
-    .collect();
+  const officerActiveVisits = await ctx.db.query("fieldVisits").withIndex(
+    "by_officer_status",
+    (q) => q.eq("fieldOfficerId", officerId).eq("status", "active")
+  ).collect();
   for (const active of officerActiveVisits) {
     if (active.issueId === issueId) {
-      throw new ConvexError(
-        "You already have an active site visit on this issue.",
-      );
+      throw new ConvexError("You already have an active site visit on this issue.");
     }
     const otherIssue = await ctx.db.get(active.issueId);
-    const otherCode = otherIssue?.issueCode
-      ? `Issue #${otherIssue.issueCode}`
-      : "another issue";
+    const otherCode = otherIssue?.issueCode ? `Issue #${otherIssue.issueCode}` : "another issue";
     throw new ConvexError(
-      `You already have an active site visit on ${otherCode}. Check out or cancel that visit before checking in here.`,
+      `You already have an active site visit on ${otherCode}. Check out or cancel that visit before checking in here.`
     );
   }
-  const issueActiveVisits = await ctx.db
-    .query("fieldVisits")
-    .withIndex("by_issue_status", (q) =>
-      q.eq("issueId", issueId).eq("status", "active"),
-    )
-    .collect();
+  const issueActiveVisits = await ctx.db.query("fieldVisits").withIndex("by_issue_status", (q) => q.eq("issueId", issueId).eq("status", "active")).collect();
   if (issueActiveVisits.length > 0) {
-    throw new ConvexError(
-      "An active site visit is already recorded for this issue.",
-    );
+    throw new ConvexError("An active site visit is already recorded for this issue.");
   }
 }
 function appendReasonText(existing, addition) {
@@ -257,46 +193,43 @@ function appendReasonText(existing, addition) {
 }
 function validateCustomPurposeText(purpose, rawCustomPurpose) {
   if (purpose !== "other") {
-    return undefined;
+    return void 0;
   }
   const clean = (rawCustomPurpose ?? "").trim();
   if (clean.length < SITE_VISIT_POLICY.MIN_CUSTOM_PURPOSE_LENGTH) {
     throw new ConvexError(
-      `Please enter a custom visit purpose description (at least ${SITE_VISIT_POLICY.MIN_CUSTOM_PURPOSE_LENGTH} characters).`,
+      `Please enter a custom visit purpose description (at least ${SITE_VISIT_POLICY.MIN_CUSTOM_PURPOSE_LENGTH} characters).`
     );
   }
   if (clean.length > SITE_VISIT_POLICY.MAX_CUSTOM_PURPOSE_LENGTH) {
     throw new ConvexError(
-      `Custom visit purpose description must be ${SITE_VISIT_POLICY.MAX_CUSTOM_PURPOSE_LENGTH} characters or less.`,
+      `Custom visit purpose description must be ${SITE_VISIT_POLICY.MAX_CUSTOM_PURPOSE_LENGTH} characters or less.`
     );
   }
   return clean;
 }
 function validateOptionalCheckInNotes(rawNotes) {
-  if (rawNotes === undefined) return undefined;
+  if (rawNotes === void 0) return void 0;
   const clean = rawNotes.trim();
-  if (clean.length === 0) return undefined;
+  if (clean.length === 0) return void 0;
   if (clean.length > SITE_VISIT_POLICY.MAX_CHECK_IN_NOTES_LENGTH) {
     throw new ConvexError(
-      `Check-in notes must be ${SITE_VISIT_POLICY.MAX_CHECK_IN_NOTES_LENGTH} characters or less.`,
+      `Check-in notes must be ${SITE_VISIT_POLICY.MAX_CHECK_IN_NOTES_LENGTH} characters or less.`
     );
   }
   return clean;
 }
 function normalizeCheckInPurposeArgs(params) {
-  if (params.visitPurpose === undefined) {
-    if (
-      (params.customPurpose && params.customPurpose.trim().length > 0) ||
-      (params.checkInNotes && params.checkInNotes.trim().length > 0)
-    ) {
+  if (params.visitPurpose === void 0) {
+    if (params.customPurpose && params.customPurpose.trim().length > 0 || params.checkInNotes && params.checkInNotes.trim().length > 0) {
       throw new ConvexError(
-        "Visit purpose is required when providing a custom purpose or check-in notes.",
+        "Visit purpose is required when providing a custom purpose or check-in notes."
       );
     }
     return {
-      visitPurpose: undefined,
-      customPurpose: undefined,
-      checkInNotes: undefined,
+      visitPurpose: void 0,
+      customPurpose: void 0,
+      checkInNotes: void 0
     };
   }
   if (!isVisitPurpose(params.visitPurpose)) {
@@ -304,16 +237,13 @@ function normalizeCheckInPurposeArgs(params) {
   }
   if (!isPurposeEligibleForIssue(params.visitPurpose, params.issue)) {
     throw new ConvexError(
-      `Visit purpose "${VISIT_PURPOSES[params.visitPurpose].label}" is not permitted for the current issue state ("${params.issue.status}").`,
+      `Visit purpose "${VISIT_PURPOSES[params.visitPurpose].label}" is not permitted for the current issue state ("${params.issue.status}").`
     );
   }
   return {
     visitPurpose: params.visitPurpose,
-    customPurpose: validateCustomPurposeText(
-      params.visitPurpose,
-      params.customPurpose,
-    ),
-    checkInNotes: validateOptionalCheckInNotes(params.checkInNotes),
+    customPurpose: validateCustomPurposeText(params.visitPurpose, params.customPurpose),
+    checkInNotes: validateOptionalCheckInNotes(params.checkInNotes)
   };
 }
 function normalizeCheckOutDetails(params) {
@@ -321,71 +251,62 @@ function normalizeCheckOutDetails(params) {
   const cleanNotes = (params.checkOutNotes ?? "").trim();
   if (!isLegacy) {
     if (!params.visitOutcome || !isVisitOutcome(params.visitOutcome)) {
-      throw new ConvexError(
-        "Please select a valid visit outcome before checking out.",
-      );
+      throw new ConvexError("Please select a valid visit outcome before checking out.");
     }
-    if (
-      !isOutcomeCompatibleWithPurpose(
-        params.visit.visitPurpose,
-        params.visitOutcome,
-      )
-    ) {
+    if (!isOutcomeCompatibleWithPurpose(params.visit.visitPurpose, params.visitOutcome)) {
       throw new ConvexError(
-        `Visit outcome "${VISIT_OUTCOMES[params.visitOutcome].label}" is not permitted for a "${getVisitPurposeLabel(params.visit.visitPurpose, params.visit.customPurpose)}" visit.`,
+        `Visit outcome "${VISIT_OUTCOMES[params.visitOutcome].label}" is not permitted for a "${getVisitPurposeLabel(
+          params.visit.visitPurpose,
+          params.visit.customPurpose
+        )}" visit.`
       );
     }
     if (cleanNotes.length < SITE_VISIT_POLICY.MIN_CHECK_OUT_NOTES_LENGTH) {
       throw new ConvexError(
-        `Please enter a brief work or visit summary (at least ${SITE_VISIT_POLICY.MIN_CHECK_OUT_NOTES_LENGTH} characters).`,
+        `Please enter a brief work or visit summary (at least ${SITE_VISIT_POLICY.MIN_CHECK_OUT_NOTES_LENGTH} characters).`
       );
     }
     if (cleanNotes.length > SITE_VISIT_POLICY.MAX_CHECK_OUT_NOTES_LENGTH) {
       throw new ConvexError(
-        `Visit summary must be ${SITE_VISIT_POLICY.MAX_CHECK_OUT_NOTES_LENGTH} characters or less.`,
+        `Visit summary must be ${SITE_VISIT_POLICY.MAX_CHECK_OUT_NOTES_LENGTH} characters or less.`
       );
     }
     return {
       visitOutcome: params.visitOutcome,
-      checkOutNotes: cleanNotes,
+      checkOutNotes: cleanNotes
     };
   }
-  // V1.x legacy active visit compatibility for historical records,
-  // while preventing work_completed without an eligible work purpose.
   let verifiedOutcome;
-  if (params.visitOutcome !== undefined) {
+  if (params.visitOutcome !== void 0) {
     if (!isVisitOutcome(params.visitOutcome)) {
       throw new ConvexError("Invalid visit outcome selected.");
     }
-    if (!isOutcomeCompatibleWithPurpose(undefined, params.visitOutcome)) {
+    if (!isOutcomeCompatibleWithPurpose(void 0, params.visitOutcome)) {
       throw new ConvexError(
-        'Outcome "Work Completed" cannot be recorded without an active work visit purpose.',
+        'Outcome "Work Completed" cannot be recorded without an active work visit purpose.'
       );
     }
     verifiedOutcome = params.visitOutcome;
   }
-  if (params.checkOutNotes !== undefined) {
-    if (
-      cleanNotes.length > 0 &&
-      cleanNotes.length < SITE_VISIT_POLICY.MIN_CHECK_OUT_NOTES_LENGTH
-    ) {
+  if (params.checkOutNotes !== void 0) {
+    if (cleanNotes.length > 0 && cleanNotes.length < SITE_VISIT_POLICY.MIN_CHECK_OUT_NOTES_LENGTH) {
       throw new ConvexError(
-        `Visit summary must be at least ${SITE_VISIT_POLICY.MIN_CHECK_OUT_NOTES_LENGTH} characters when provided.`,
+        `Visit summary must be at least ${SITE_VISIT_POLICY.MIN_CHECK_OUT_NOTES_LENGTH} characters when provided.`
       );
     }
     if (cleanNotes.length > SITE_VISIT_POLICY.MAX_CHECK_OUT_NOTES_LENGTH) {
       throw new ConvexError(
-        `Visit summary must be ${SITE_VISIT_POLICY.MAX_CHECK_OUT_NOTES_LENGTH} characters or less.`,
+        `Visit summary must be ${SITE_VISIT_POLICY.MAX_CHECK_OUT_NOTES_LENGTH} characters or less.`
       );
     }
   }
   return {
     visitOutcome: verifiedOutcome,
-    checkOutNotes: cleanNotes.length > 0 ? cleanNotes : undefined,
+    checkOutNotes: cleanNotes.length > 0 ? cleanNotes : void 0
   };
 }
 function createReviewerNameResolver(ctx) {
-  const userCache = new Map();
+  const userCache = /* @__PURE__ */ new Map();
   return async (userId) => {
     if (!userId) return null;
     const key = String(userId);
@@ -399,30 +320,20 @@ function createReviewerNameResolver(ctx) {
 async function enrichVisitVerificationFields(visit, getUserName) {
   const effective = resolveEffectiveVisitVerification(visit);
   const reviewerName = await getUserName(visit.exceptionReviewedBy);
-  const checkInExceptionReview = visit.checkInExceptionReview
-    ? {
-        ...visit.checkInExceptionReview,
-        reviewerName: await getUserName(
-          visit.checkInExceptionReview.reviewedBy,
-        ),
-      }
-    : null;
-  const checkOutExceptionReview = visit.checkOutExceptionReview
-    ? {
-        ...visit.checkOutExceptionReview,
-        reviewerName: await getUserName(
-          visit.checkOutExceptionReview.reviewedBy,
-        ),
-      }
-    : null;
-  const rawHistory = Array.isArray(visit.exceptionReviewHistory)
-    ? visit.exceptionReviewHistory
-    : [];
+  const checkInExceptionReview = visit.checkInExceptionReview ? {
+    ...visit.checkInExceptionReview,
+    reviewerName: await getUserName(visit.checkInExceptionReview.reviewedBy)
+  } : null;
+  const checkOutExceptionReview = visit.checkOutExceptionReview ? {
+    ...visit.checkOutExceptionReview,
+    reviewerName: await getUserName(visit.checkOutExceptionReview.reviewedBy)
+  } : null;
+  const rawHistory = Array.isArray(visit.exceptionReviewHistory) ? visit.exceptionReviewHistory : [];
   const exceptionReviewHistory = await Promise.all(
     rawHistory.map(async (entry) => ({
       ...entry,
-      reviewerName: await getUserName(entry?.reviewedBy),
-    })),
+      reviewerName: await getUserName(entry?.reviewedBy)
+    }))
   );
   return {
     locationVerificationLabel: effective.badgeLabel,
@@ -443,11 +354,11 @@ async function enrichVisitVerificationFields(visit, getUserName) {
     exceptionReviewNotes: visit.exceptionReviewNotes ?? null,
     checkInExceptionReview,
     checkOutExceptionReview,
-    exceptionReviewHistory,
+    exceptionReviewHistory
   };
 }
 async function buildEnrichedIssueVisits(ctx, visits, includeRawCoordinates) {
-  const officerCache = new Map();
+  const officerCache = /* @__PURE__ */ new Map();
   const getUserName = createReviewerNameResolver(ctx);
   const getOfficerSummary = async (fieldOfficerId, userId) => {
     const cacheKey = String(fieldOfficerId);
@@ -455,14 +366,10 @@ async function buildEnrichedIssueVisits(ctx, visits, includeRawCoordinates) {
       return officerCache.get(cacheKey);
     }
     const foDoc = await ctx.db.get(fieldOfficerId);
-    const foUser = foDoc?.userId
-      ? await ctx.db.get(foDoc.userId)
-      : userId
-        ? await ctx.db.get(userId)
-        : null;
+    const foUser = foDoc?.userId ? await ctx.db.get(foDoc.userId) : userId ? await ctx.db.get(userId) : null;
     const summary = {
       name: foUser?.fullName || foDoc?.fullName || "Field Officer",
-      department: foDoc?.department || null,
+      department: foDoc?.department || null
     };
     officerCache.set(cacheKey, summary);
     return summary;
@@ -470,14 +377,8 @@ async function buildEnrichedIssueVisits(ctx, visits, includeRawCoordinates) {
   const sorted = [...visits].sort((a, b) => a.checkInTime - b.checkInTime);
   return Promise.all(
     sorted.map(async (visit, index) => {
-      const officerInfo = await getOfficerSummary(
-        visit.fieldOfficerId,
-        visit.fieldOfficerUserId,
-      );
-      const verificationMeta = await enrichVisitVerificationFields(
-        visit,
-        getUserName,
-      );
+      const officerInfo = await getOfficerSummary(visit.fieldOfficerId, visit.fieldOfficerUserId);
+      const verificationMeta = await enrichVisitVerificationFields(visit, getUserName);
       const base = {
         _id: visit._id,
         issueId: visit.issueId,
@@ -492,20 +393,14 @@ async function buildEnrichedIssueVisits(ctx, visits, includeRawCoordinates) {
         checkOutTime: visit.checkOutTime ?? null,
         checkOutAccuracy: visit.checkOutAccuracy ?? null,
         checkOutDistance: visit.checkOutDistance ?? null,
-        duration:
-          visit.duration ??
-          (typeof visit.checkOutTime === "number"
-            ? Math.max(0, visit.checkOutTime - visit.checkInTime)
-            : null),
+        duration: visit.duration ?? (typeof visit.checkOutTime === "number" ? Math.max(0, visit.checkOutTime - visit.checkInTime) : null),
         initialVisitPurpose: visit.initialVisitPurpose ?? null,
         visitPurpose: visit.visitPurpose ?? null,
         customPurpose: visit.customPurpose ?? null,
         checkInNotes: visit.checkInNotes ?? null,
         visitOutcome: visit.visitOutcome ?? null,
         checkOutNotes: visit.checkOutNotes ?? null,
-        purposeHistory: Array.isArray(visit.purposeHistory)
-          ? visit.purposeHistory
-          : [],
+        purposeHistory: Array.isArray(visit.purposeHistory) ? visit.purposeHistory : [],
         isLegacyVisit: isLegacySiteVisit(visit),
         workCycle: typeof visit.workCycle === "number" ? visit.workCycle : null,
         status: visit.status,
@@ -517,7 +412,7 @@ async function buildEnrichedIssueVisits(ctx, visits, includeRawCoordinates) {
         isMockedCheckIn: visit.isMockedCheckIn === true,
         isMockedCheckOut: visit.isMockedCheckOut === true,
         createdAt: visit.createdAt,
-        updatedAt: visit.updatedAt,
+        updatedAt: visit.updatedAt
       };
       if (!includeRawCoordinates) {
         return base;
@@ -527,23 +422,17 @@ async function buildEnrichedIssueVisits(ctx, visits, includeRawCoordinates) {
         checkInLatitude: visit.checkInLatitude,
         checkInLongitude: visit.checkInLongitude,
         checkOutLatitude: visit.checkOutLatitude ?? null,
-        checkOutLongitude: visit.checkOutLongitude ?? null,
+        checkOutLongitude: visit.checkOutLongitude ?? null
       };
-    }),
+    })
   );
 }
-/**
- * Shared atomic lifecycle hook for automatically closing any open active visit
- * when an issue is reassigned, rejected, withdrawn, closed, or returned for rework.
- */
-export async function autoCloseActiveVisitForIssue(ctx, params) {
+async function autoCloseActiveVisitForIssue(ctx, params) {
   if (!params.issue?._id) return 0;
-  const activeVisits = await ctx.db
-    .query("fieldVisits")
-    .withIndex("by_issue_status", (q) =>
-      q.eq("issueId", params.issue._id).eq("status", "active"),
-    )
-    .collect();
+  const activeVisits = await ctx.db.query("fieldVisits").withIndex(
+    "by_issue_status",
+    (q) => q.eq("issueId", params.issue._id).eq("status", "active")
+  ).collect();
   if (activeVisits.length === 0) return 0;
   const now = Date.now();
   const cleanReason = params.reason.trim();
@@ -553,18 +442,19 @@ export async function autoCloseActiveVisitForIssue(ctx, params) {
       cancellationReason: cleanReason,
       cancelledByUserId: params.performedByUserId,
       cancelledByRole: params.performerRole,
-      updatedAt: now,
+      updatedAt: now
     });
     if (params.performerRole !== "system") {
       await ctx.db.insert("issueUpdates", {
         issueId: params.issue._id,
         status: params.issue.status,
-        comment: `Active site visit automatically cancelled.\nReason: ${cleanReason}`,
+        comment: `Active site visit automatically cancelled.
+Reason: ${cleanReason}`,
         updatedBy: params.performedByUserId,
         role: params.performerRole,
         attachments: [],
         scope: "officer",
-        createdAt: now,
+        createdAt: now
       });
     }
     await auditIssueActionMobile(ctx, {
@@ -576,24 +466,19 @@ export async function autoCloseActiveVisitForIssue(ctx, params) {
       oldValue: {
         visitId: String(visit._id),
         status: visit.status,
-        visitPurpose: visit.visitPurpose ?? null,
+        visitPurpose: visit.visitPurpose ?? null
       },
       newValue: {
         visitId: String(visit._id),
-        status: "cancelled",
+        status: "cancelled"
       },
       reason: cleanReason,
-      description: `Active site visit on issue ${params.issue.issueCode} auto-cancelled: ${cleanReason}`,
+      description: `Active site visit on issue ${params.issue.issueCode} auto-cancelled: ${cleanReason}`
     });
   }
   return activeVisits.length;
 }
-function buildDeniedDecision(
-  reasonCode,
-  message,
-  recommendedPurpose = null,
-  flags = {},
-) {
+function buildDeniedDecision(reasonCode, message, recommendedPurpose = null, flags = {}) {
   return {
     allowed: false,
     reasonCode,
@@ -603,7 +488,7 @@ function buildDeniedDecision(
     requiresPurposeChange: flags.requiresPurposeChange === true,
     requiresExceptionApproval: flags.requiresExceptionApproval === true,
     hasConflictingActiveVisit: flags.hasConflictingActiveVisit === true,
-    recommendedPurpose,
+    recommendedPurpose
   };
 }
 function buildAllowedDecision(recommendedPurpose = null) {
@@ -616,83 +501,52 @@ function buildAllowedDecision(recommendedPurpose = null) {
     requiresPurposeChange: false,
     requiresExceptionApproval: false,
     hasConflictingActiveVisit: false,
-    recommendedPurpose,
+    recommendedPurpose
   };
 }
-/**
- * Centralized V2.1 site visit enforcement and compliance evaluator.
- * Server-authoritative logic consumed directly by Start Work, Evidence Upload,
- * Resolution Submission, and compliance inspection queries.
- */
-export async function evaluateIssueVisitCompliance(ctx, params) {
+async function evaluateIssueVisitCompliance(ctx, params) {
   const issue = params.issue;
-  const targetOfficerUserId =
-    params.officerUserId ?? issue?.assignedFieldOfficer ?? undefined;
+  const targetOfficerUserId = params.officerUserId ?? issue?.assignedFieldOfficer ?? void 0;
   let officerProfileId = params.officerProfileId;
   if (!officerProfileId && targetOfficerUserId) {
-    const foProfile = await ctx.db
-      .query("fieldOfficers")
-      .withIndex("by_user", (q) => q.eq("userId", targetOfficerUserId))
-      .unique();
+    const foProfile = await ctx.db.query("fieldOfficers").withIndex("by_user", (q) => q.eq("userId", targetOfficerUserId)).unique();
     if (foProfile) {
       officerProfileId = foProfile._id;
     }
   }
-  const normalizedStatus = String(issue?.status ?? "")
-    .trim()
-    .toLowerCase();
+  const normalizedStatus = String(issue?.status ?? "").trim().toLowerCase();
   const currentWorkCycle = resolveIssueWorkCycle(issue);
-  const isReworkState =
-    normalizedStatus === "rework_required" ||
-    normalizedStatus === "rework_requested";
+  const isReworkState = normalizedStatus === "rework_required" || normalizedStatus === "rework_requested";
   const startRecommendedPurpose = isReworkState ? "rework" : "start_work";
   const evidenceRecommendedPurpose = isReworkState ? "rework" : "continue_work";
-  const allVisits = issue?._id
-    ? await ctx.db
-        .query("fieldVisits")
-        .withIndex("by_issue", (q) => q.eq("issueId", issue._id))
-        .collect()
-    : [];
-  const sortedVisits = [...allVisits].sort(
-    (a, b) => a.checkInTime - b.checkInTime,
-  );
-  const cycleVisits = targetOfficerUserId
-    ? sortedVisits.filter((visit) =>
-        isVisitRelevantToCycle(
-          visit,
-          {
-            assignedFieldOfficer: targetOfficerUserId,
-            lastReworkRequestedAt: issue?.lastReworkRequestedAt,
-            workCycle: currentWorkCycle,
-            isReopened: issue?.isReopened,
-          },
-          officerProfileId ? String(officerProfileId) : null,
-        ),
-      )
-    : [];
-  const activeVisitOnIssue =
-    sortedVisits.find(
-      (v) =>
-        v.status === "active" &&
-        (!officerProfileId || v.fieldOfficerId === officerProfileId),
-    ) ?? null;
-  const activeVisitInCycle =
-    cycleVisits.find((v) => v.status === "active") ?? null;
-  const completedCycleVisits = cycleVisits.filter(
-    (v) => v.status === "completed",
-  );
-  // Check if officer has an active visit open on a DIFFERENT issue
+  const allVisits = issue?._id ? await ctx.db.query("fieldVisits").withIndex("by_issue", (q) => q.eq("issueId", issue._id)).collect() : [];
+  const sortedVisits = [...allVisits].sort((a, b) => a.checkInTime - b.checkInTime);
+  const cycleVisits = targetOfficerUserId ? sortedVisits.filter(
+    (visit) => isVisitRelevantToCycle(
+      visit,
+      {
+        assignedFieldOfficer: targetOfficerUserId,
+        lastReworkRequestedAt: issue?.lastReworkRequestedAt,
+        workCycle: currentWorkCycle,
+        isReopened: issue?.isReopened
+      },
+      officerProfileId ? String(officerProfileId) : null
+    )
+  ) : [];
+  const activeVisitOnIssue = sortedVisits.find(
+    (v2) => v2.status === "active" && (!officerProfileId || v2.fieldOfficerId === officerProfileId)
+  ) ?? null;
+  const activeVisitInCycle = cycleVisits.find((v2) => v2.status === "active") ?? null;
+  const completedCycleVisits = cycleVisits.filter((v2) => v2.status === "completed");
   let conflictingActiveVisit = null;
   let conflictingIssueSummary = null;
   if (officerProfileId) {
-    const officerActiveVisits = await ctx.db
-      .query("fieldVisits")
-      .withIndex("by_officer_status", (q) =>
-        q.eq("fieldOfficerId", officerProfileId).eq("status", "active"),
-      )
-      .collect();
+    const officerActiveVisits = await ctx.db.query("fieldVisits").withIndex(
+      "by_officer_status",
+      (q) => q.eq("fieldOfficerId", officerProfileId).eq("status", "active")
+    ).collect();
     const otherActive = officerActiveVisits.find(
-      (v) => String(v.issueId) !== String(issue?._id),
+      (v2) => String(v2.issueId) !== String(issue?._id)
     );
     if (otherActive) {
       conflictingActiveVisit = otherActive;
@@ -702,34 +556,24 @@ export async function evaluateIssueVisitCompliance(ctx, params) {
           _id: otherIssue._id,
           issueCode: otherIssue.issueCode,
           title: otherIssue.title,
-          status: otherIssue.status,
+          status: otherIssue.status
         };
       }
     }
   }
-  const hasStaleCycleVisits =
-    cycleVisits.length === 0 &&
-    sortedVisits.some(
-      (v) =>
-        v.status !== "cancelled" &&
-        (!officerProfileId || v.fieldOfficerId === officerProfileId),
-    );
-  const isAssignedToTarget = Boolean(
-    targetOfficerUserId &&
-    issue?.assignedFieldOfficer &&
-    String(issue.assignedFieldOfficer) === String(targetOfficerUserId),
+  const hasStaleCycleVisits = cycleVisits.length === 0 && sortedVisits.some(
+    (v2) => v2.status !== "cancelled" && (!officerProfileId || v2.fieldOfficerId === officerProfileId)
   );
-  // Common assignment gate
+  const isAssignedToTarget = Boolean(
+    targetOfficerUserId && issue?.assignedFieldOfficer && String(issue.assignedFieldOfficer) === String(targetOfficerUserId)
+  );
   if (!isAssignedToTarget) {
-    const msg =
-      "Unauthorized: this issue is not assigned to the evaluating Field Officer.";
+    const msg = "Unauthorized: this issue is not assigned to the evaluating Field Officer.";
     const unassigned = buildDeniedDecision("ISSUE_NOT_ASSIGNED", msg, null);
     return {
       enforceCheckInForWork: SITE_VISIT_POLICY.ENFORCE_CHECKIN_FOR_WORK,
-      enforceCheckInForEvidenceUpload:
-        SITE_VISIT_POLICY.ENFORCE_CHECKIN_FOR_EVIDENCE_UPLOAD,
-      enforceCheckOutForSubmission:
-        SITE_VISIT_POLICY.ENFORCE_CHECKOUT_FOR_SUBMISSION,
+      enforceCheckInForEvidenceUpload: SITE_VISIT_POLICY.ENFORCE_CHECKIN_FOR_EVIDENCE_UPLOAD,
+      enforceCheckOutForSubmission: SITE_VISIT_POLICY.ENFORCE_CHECKOUT_FOR_SUBMISSION,
       workCycle: currentWorkCycle,
       canStartWork: false,
       canUploadEvidence: false,
@@ -744,7 +588,7 @@ export async function evaluateIssueVisitCompliance(ctx, params) {
       actions: {
         startWork: unassigned,
         uploadEvidence: unassigned,
-        submitResolution: unassigned,
+        submitResolution: unassigned
       },
       relevantVisitCount: 0,
       completedCycleVisitCount: 0,
@@ -762,8 +606,7 @@ export async function evaluateIssueVisitCompliance(ctx, params) {
       hasRejectedExceptionReview: false,
       operationalStatus: "work_not_started",
       operationalStatusLabel: "Work Not Started",
-      operationalStatusDescription:
-        "No Field Officer is currently assigned to this issue.",
+      operationalStatusDescription: "No Field Officer is currently assigned to this issue.",
       qualifyingCompletedVisit: null,
       latestCompletedWorkVisit: null,
       latestRelevantVisit: null,
@@ -771,35 +614,24 @@ export async function evaluateIssueVisitCompliance(ctx, params) {
       totalCycleDurationMs: 0,
       legacyVisitCount: 0,
       conflictingActiveVisit,
-      conflictingIssueSummary,
+      conflictingIssueSummary
     };
   }
-  const conflictLabel = conflictingIssueSummary?.issueCode
-    ? `Issue #${conflictingIssueSummary.issueCode}`
-    : "another issue";
+  const conflictLabel = conflictingIssueSummary?.issueCode ? `Issue #${conflictingIssueSummary.issueCode}` : "another issue";
   const conflictMsg = `You are currently checked in to ${conflictLabel}. Complete or cancel that visit before checking in here.`;
-  // Evaluate ACTIVE visit eligibility for Work / Evidence actions
-  const evaluateActiveWorkVisit = (
-    recommendedPurpose,
-    requireReworkPurpose,
-  ) => {
+  const evaluateActiveWorkVisit = (recommendedPurpose, requireReworkPurpose) => {
     if (!activeVisitOnIssue) {
       if (conflictingActiveVisit) {
-        return buildDeniedDecision(
-          "ACTIVE_VISIT_CONFLICT",
-          conflictMsg,
-          recommendedPurpose,
-          {
-            hasConflictingActiveVisit: true,
-          },
-        );
+        return buildDeniedDecision("ACTIVE_VISIT_CONFLICT", conflictMsg, recommendedPurpose, {
+          hasConflictingActiveVisit: true
+        });
       }
       if (isReworkState) {
         return buildDeniedDecision(
           "REWORK_VISIT_REQUIRED",
           `This issue has been returned for rework. Check in within ${SITE_VISIT_CONFIG.CHECK_IN_RADIUS_METRES} metres of the issue location before continuing.`,
           recommendedPurpose,
-          { requiresCheckIn: true },
+          { requiresCheckIn: true }
         );
       }
       if (hasStaleCycleVisits && issue?.isReopened) {
@@ -807,33 +639,31 @@ export async function evaluateIssueVisitCompliance(ctx, params) {
           "STALE_WORK_CYCLE",
           `Previous visits belong to an earlier resolution cycle. Check in within ${SITE_VISIT_CONFIG.CHECK_IN_RADIUS_METRES} metres to start this work cycle.`,
           recommendedPurpose,
-          { requiresCheckIn: true },
+          { requiresCheckIn: true }
         );
       }
       return buildDeniedDecision(
         "CHECK_IN_REQUIRED",
         `You must check in within ${SITE_VISIT_CONFIG.CHECK_IN_RADIUS_METRES} metres of the issue location before continuing.`,
         recommendedPurpose,
-        { requiresCheckIn: true },
+        { requiresCheckIn: true }
       );
     }
-    if (
-      !isVisitRelevantToCycle(
-        activeVisitOnIssue,
-        {
-          assignedFieldOfficer: targetOfficerUserId,
-          lastReworkRequestedAt: issue?.lastReworkRequestedAt,
-          workCycle: currentWorkCycle,
-          isReopened: issue?.isReopened,
-        },
-        officerProfileId ? String(officerProfileId) : null,
-      )
-    ) {
+    if (!isVisitRelevantToCycle(
+      activeVisitOnIssue,
+      {
+        assignedFieldOfficer: targetOfficerUserId,
+        lastReworkRequestedAt: issue?.lastReworkRequestedAt,
+        workCycle: currentWorkCycle,
+        isReopened: issue?.isReopened
+      },
+      officerProfileId ? String(officerProfileId) : null
+    )) {
       return buildDeniedDecision(
         "STALE_WORK_CYCLE",
         "Active visit does not belong to the current work cycle. Cancel and start a new visit for this cycle.",
         recommendedPurpose,
-        { requiresCheckIn: true },
+        { requiresCheckIn: true }
       );
     }
     if (isLegacySiteVisit(activeVisitOnIssue)) {
@@ -841,20 +671,17 @@ export async function evaluateIssueVisitCompliance(ctx, params) {
         "LEGACY_VISIT_NOT_ELIGIBLE",
         "Legacy site visits without a recorded work purpose cannot satisfy V2.1 work enforcement. Start a purpose-based visit.",
         recommendedPurpose,
-        { requiresCheckIn: true },
+        { requiresCheckIn: true }
       );
     }
     const currentPurpose = activeVisitOnIssue.visitPurpose;
     if (!isWorkEligiblePurpose(currentPurpose)) {
-      const currentLabel = getVisitPurposeLabel(
-        currentPurpose,
-        activeVisitOnIssue.customPurpose,
-      );
+      const currentLabel = getVisitPurposeLabel(currentPurpose, activeVisitOnIssue.customPurpose);
       return buildDeniedDecision(
         "WORK_PURPOSE_REQUIRED",
         `Your current site visit is for ${currentLabel}. Change your visit purpose to an eligible work purpose before continuing.`,
         recommendedPurpose,
-        { requiresPurposeChange: true },
+        { requiresPurposeChange: true }
       );
     }
     if (requireReworkPurpose && currentPurpose !== "rework") {
@@ -862,18 +689,17 @@ export async function evaluateIssueVisitCompliance(ctx, params) {
         "WORK_PURPOSE_REQUIRED",
         "This issue requires a Rework visit purpose before uploading rectification evidence.",
         "rework",
-        { requiresPurposeChange: true },
+        { requiresPurposeChange: true }
       );
     }
-    const activeVerification =
-      resolveEffectiveVisitVerification(activeVisitOnIssue);
+    const activeVerification = resolveEffectiveVisitVerification(activeVisitOnIssue);
     if (activeVerification.requiresExceptionReview) {
       if (activeVerification.hasRejectedReview) {
         return buildDeniedDecision(
           "EXCEPTION_REJECTED",
           "Your location exception for this visit was rejected by Unit Officer review. Cancel this visit and check in within 500 metres or submit a new exception.",
           recommendedPurpose,
-          { requiresExceptionApproval: true },
+          { requiresExceptionApproval: true }
         );
       }
       if (!activeVerification.isCompliantForVisit) {
@@ -881,94 +707,66 @@ export async function evaluateIssueVisitCompliance(ctx, params) {
           "EXCEPTION_APPROVAL_REQUIRED",
           "Your location exception visit is pending Unit Officer approval before work actions can proceed.",
           recommendedPurpose,
-          { requiresExceptionApproval: true },
+          { requiresExceptionApproval: true }
         );
       }
     }
     return buildAllowedDecision(recommendedPurpose);
   };
-  // 1. Evaluate START WORK
   let startWorkDecision;
   const startWorkStatuses = [
     "assigned",
     "in_progress",
     "rework_required",
     "rework_requested",
-    "reopened",
+    "reopened"
   ];
   if (!startWorkStatuses.includes(normalizedStatus)) {
     startWorkDecision = buildDeniedDecision(
       "INVALID_ISSUE_STATUS",
       `Start Work is not permitted while issue status is "${issue?.status}".`,
-      startRecommendedPurpose,
+      startRecommendedPurpose
     );
   } else if (!SITE_VISIT_POLICY.ENFORCE_CHECKIN_FOR_WORK) {
     startWorkDecision = buildAllowedDecision(startRecommendedPurpose);
   } else {
-    startWorkDecision = evaluateActiveWorkVisit(
-      startRecommendedPurpose,
-      isReworkState,
-    );
+    startWorkDecision = evaluateActiveWorkVisit(startRecommendedPurpose, isReworkState);
   }
-  // 2. Evaluate UPLOAD FIELD EVIDENCE
   let uploadEvidenceDecision;
-  const uploadStatuses = [
-    "in_progress",
-    "rework_required",
-    "rework_requested",
-    "reopened",
-  ];
+  const uploadStatuses = ["in_progress", "rework_required", "rework_requested", "reopened"];
   if (!uploadStatuses.includes(normalizedStatus)) {
     uploadEvidenceDecision = buildDeniedDecision(
       "INVALID_ISSUE_STATUS",
       `Resolution evidence upload is only available while the issue is In Progress, Reopened, or Rework Required (current: "${issue?.status}").`,
-      evidenceRecommendedPurpose,
+      evidenceRecommendedPurpose
     );
   } else if (!SITE_VISIT_POLICY.ENFORCE_CHECKIN_FOR_EVIDENCE_UPLOAD) {
     uploadEvidenceDecision = buildAllowedDecision(evidenceRecommendedPurpose);
   } else {
-    uploadEvidenceDecision = evaluateActiveWorkVisit(
-      evidenceRecommendedPurpose,
-      isReworkState,
-    );
+    uploadEvidenceDecision = evaluateActiveWorkVisit(evidenceRecommendedPurpose, isReworkState);
   }
-  // 3. Evaluate SUBMIT FINAL RESOLUTION
   const evaluateFinalSubmission = () => {
     const workCompletedCandidates = completedCycleVisits.filter(
-      (v) =>
-        isStrictFinalSubmissionOutcome(v) &&
-        (!isReworkState || v.visitPurpose === "rework") &&
-        typeof v.checkOutNotes === "string" &&
-        v.checkOutNotes.trim().length >=
-          SITE_VISIT_POLICY.MIN_CHECK_OUT_NOTES_LENGTH,
+      (v2) => isStrictFinalSubmissionOutcome(v2) && (!isReworkState || v2.visitPurpose === "rework") && typeof v2.checkOutNotes === "string" && v2.checkOutNotes.trim().length >= SITE_VISIT_POLICY.MIN_CHECK_OUT_NOTES_LENGTH
     );
-    const qualifyingVisit =
-      workCompletedCandidates.find((v) =>
-        isExceptionApprovedForCompliance(v),
-      ) ?? null;
-    const submitStatuses = [
-      "in_progress",
-      "rework_required",
-      "rework_requested",
-      "reopened",
-    ];
+    const qualifyingVisit2 = workCompletedCandidates.find((v2) => isExceptionApprovedForCompliance(v2)) ?? null;
+    const submitStatuses = ["in_progress", "rework_required", "rework_requested", "reopened"];
     if (!submitStatuses.includes(normalizedStatus)) {
       return {
         decision: buildDeniedDecision(
           "INVALID_ISSUE_STATUS",
           `Final resolution cannot be submitted while issue status is "${issue?.status}".`,
-          evidenceRecommendedPurpose,
+          evidenceRecommendedPurpose
         ),
-        qualifyingVisit,
+        qualifyingVisit: qualifyingVisit2
       };
     }
     if (!SITE_VISIT_POLICY.ENFORCE_CHECKOUT_FOR_SUBMISSION) {
       return {
         decision: buildAllowedDecision(evidenceRecommendedPurpose),
-        qualifyingVisit,
+        qualifyingVisit: qualifyingVisit2
       };
     }
-    // Active visit currently open ON THIS issue must ALWAYS be checked out before final submission
     if (activeVisitOnIssue) {
       if (isLegacySiteVisit(activeVisitOnIssue)) {
         return {
@@ -976,27 +774,24 @@ export async function evaluateIssueVisitCompliance(ctx, params) {
             "LEGACY_VISIT_NOT_ELIGIBLE",
             "Active legacy site visit cannot authorize V2.1 submission. Cancel it and complete a purpose-based work visit.",
             evidenceRecommendedPurpose,
-            { requiresCheckOut: true },
+            { requiresCheckOut: true }
           ),
-          qualifyingVisit: null,
+          qualifyingVisit: null
         };
       }
-      if (
-        !isWorkEligiblePurpose(activeVisitOnIssue.visitPurpose) &&
-        !qualifyingVisit
-      ) {
+      if (!isWorkEligiblePurpose(activeVisitOnIssue.visitPurpose) && !qualifyingVisit2) {
         const currentLabel = getVisitPurposeLabel(
           activeVisitOnIssue.visitPurpose,
-          activeVisitOnIssue.customPurpose,
+          activeVisitOnIssue.customPurpose
         );
         return {
           decision: buildDeniedDecision(
             "WORK_PURPOSE_REQUIRED",
             `Your current active visit is for ${currentLabel}. Change purpose to an eligible work purpose and complete work check-out before submitting.`,
             evidenceRecommendedPurpose,
-            { requiresPurposeChange: true },
+            { requiresPurposeChange: true }
           ),
-          qualifyingVisit: null,
+          qualifyingVisit: null
         };
       }
       return {
@@ -1004,16 +799,13 @@ export async function evaluateIssueVisitCompliance(ctx, params) {
           "CHECK_OUT_REQUIRED",
           "Complete your current site visit check-out with a Work Completed outcome and summary before submitting resolution details.",
           evidenceRecommendedPurpose,
-          { requiresCheckOut: true },
+          { requiresCheckOut: true }
         ),
-        qualifyingVisit: null,
+        qualifyingVisit: null
       };
     }
-    // Also block if any other officer still holds an active visit on this issue
     const otherActiveOnIssue = sortedVisits.find(
-      (v) =>
-        v.status === "active" &&
-        (!officerProfileId || v.fieldOfficerId !== officerProfileId),
+      (v2) => v2.status === "active" && (!officerProfileId || v2.fieldOfficerId !== officerProfileId)
     );
     if (otherActiveOnIssue) {
       return {
@@ -1021,21 +813,20 @@ export async function evaluateIssueVisitCompliance(ctx, params) {
           "CHECK_OUT_REQUIRED",
           "Another active site visit is open on this issue and must be closed before submission.",
           evidenceRecommendedPurpose,
-          { requiresCheckOut: true },
+          { requiresCheckOut: true }
         ),
-        qualifyingVisit: null,
+        qualifyingVisit: null
       };
     }
-    if (qualifyingVisit) {
+    if (qualifyingVisit2) {
       return {
         decision: buildAllowedDecision(evidenceRecommendedPurpose),
-        qualifyingVisit,
+        qualifyingVisit: qualifyingVisit2
       };
     }
-    // No qualifying completed visit found: explain exact reason
     if (workCompletedCandidates.length > 0) {
       const hasRejected = workCompletedCandidates.some(
-        (v) => resolveEffectiveVisitVerification(v).hasRejectedReview,
+        (v2) => resolveEffectiveVisitVerification(v2).hasRejectedReview
       );
       if (hasRejected) {
         return {
@@ -1043,9 +834,9 @@ export async function evaluateIssueVisitCompliance(ctx, params) {
             "EXCEPTION_REJECTED",
             "Your site visit exception was rejected during review and cannot authorize final submission. Conduct a verified work visit or submit a new approved exception.",
             evidenceRecommendedPurpose,
-            { requiresExceptionApproval: true, requiresCheckIn: true },
+            { requiresExceptionApproval: true, requiresCheckIn: true }
           ),
-          qualifyingVisit: null,
+          qualifyingVisit: null
         };
       }
       return {
@@ -1053,21 +844,21 @@ export async function evaluateIssueVisitCompliance(ctx, params) {
           "EXCEPTION_APPROVAL_REQUIRED",
           "Your completed site visit requires Unit Officer exception approval before final resolution can be submitted.",
           evidenceRecommendedPurpose,
-          { requiresExceptionApproval: true },
+          { requiresExceptionApproval: true }
         ),
-        qualifyingVisit: null,
+        qualifyingVisit: null
       };
     }
     if (completedCycleVisits.length > 0) {
-      if (completedCycleVisits.every((v) => isLegacySiteVisit(v))) {
+      if (completedCycleVisits.every((v2) => isLegacySiteVisit(v2))) {
         return {
           decision: buildDeniedDecision(
             "LEGACY_VISIT_NOT_ELIGIBLE",
             "Legacy visits without purpose/outcome records cannot authorize V2.1 submission. Complete an eligible work visit first.",
             evidenceRecommendedPurpose,
-            { requiresCheckIn: true },
+            { requiresCheckIn: true }
           ),
-          qualifyingVisit: null,
+          qualifyingVisit: null
         };
       }
       if (conflictingActiveVisit) {
@@ -1076,9 +867,9 @@ export async function evaluateIssueVisitCompliance(ctx, params) {
             "ACTIVE_VISIT_CONFLICT",
             conflictMsg,
             evidenceRecommendedPurpose,
-            { hasConflictingActiveVisit: true },
+            { hasConflictingActiveVisit: true }
           ),
-          qualifyingVisit: null,
+          qualifyingVisit: null
         };
       }
       return {
@@ -1086,9 +877,9 @@ export async function evaluateIssueVisitCompliance(ctx, params) {
           "WORK_NOT_COMPLETED",
           'No visit in this cycle has been checked out with outcome "Work Completed". Check in for an eligible work visit and check out with "Work Completed" to submit.',
           evidenceRecommendedPurpose,
-          { requiresCheckIn: true },
+          { requiresCheckIn: true }
         ),
-        qualifyingVisit: null,
+        qualifyingVisit: null
       };
     }
     if (conflictingActiveVisit) {
@@ -1097,9 +888,9 @@ export async function evaluateIssueVisitCompliance(ctx, params) {
           "ACTIVE_VISIT_CONFLICT",
           conflictMsg,
           evidenceRecommendedPurpose,
-          { hasConflictingActiveVisit: true },
+          { hasConflictingActiveVisit: true }
         ),
-        qualifyingVisit: null,
+        qualifyingVisit: null
       };
     }
     if (isReworkState) {
@@ -1108,9 +899,9 @@ export async function evaluateIssueVisitCompliance(ctx, params) {
           "REWORK_VISIT_REQUIRED",
           "Complete a new rework site visit (check in with Rework and check out with Work Completed) before resubmitting.",
           "rework",
-          { requiresCheckIn: true },
+          { requiresCheckIn: true }
         ),
-        qualifyingVisit: null,
+        qualifyingVisit: null
       };
     }
     if (hasStaleCycleVisits) {
@@ -1119,9 +910,9 @@ export async function evaluateIssueVisitCompliance(ctx, params) {
           "STALE_WORK_CYCLE",
           "Previous visits were completed in an earlier work cycle. Complete a new work visit for this cycle before submitting.",
           evidenceRecommendedPurpose,
-          { requiresCheckIn: true },
+          { requiresCheckIn: true }
         ),
-        qualifyingVisit: null,
+        qualifyingVisit: null
       };
     }
     return {
@@ -1129,156 +920,106 @@ export async function evaluateIssueVisitCompliance(ctx, params) {
         "CHECK_IN_REQUIRED",
         "Check in at the site and check out with Work Completed before submitting final resolution.",
         evidenceRecommendedPurpose,
-        { requiresCheckIn: true },
+        { requiresCheckIn: true }
       ),
-      qualifyingVisit: null,
+      qualifyingVisit: null
     };
   };
-  const { decision: submitResolutionDecision, qualifyingVisit } =
-    evaluateFinalSubmission();
-  // Select contextual primary diagnostic aligned with current workflow stage
-  const primaryDecision =
-    normalizedStatus === "assigned"
-      ? startWorkDecision
-      : !uploadEvidenceDecision.allowed && !submitResolutionDecision.allowed
-        ? uploadEvidenceDecision
-        : submitResolutionDecision;
+  const { decision: submitResolutionDecision, qualifyingVisit } = evaluateFinalSubmission();
+  const primaryDecision = normalizedStatus === "assigned" ? startWorkDecision : !uploadEvidenceDecision.allowed && !submitResolutionDecision.allowed ? uploadEvidenceDecision : submitResolutionDecision;
   const totalCycleDurationMs = completedCycleVisits.reduce(
-    (sum, v) =>
-      sum + (typeof v.duration === "number" && v.duration > 0 ? v.duration : 0),
-    0,
+    (sum, v2) => sum + (typeof v2.duration === "number" && v2.duration > 0 ? v2.duration : 0),
+    0
   );
   const completedWorkVisits = completedCycleVisits.filter(
-    (v) => !isLegacySiteVisit(v) && isWorkEligiblePurpose(v.visitPurpose),
+    (v2) => !isLegacySiteVisit(v2) && isWorkEligiblePurpose(v2.visitPurpose)
   );
   const preliminaryCompletedVisits = completedCycleVisits.filter(
-    (v) => !isLegacySiteVisit(v) && !isWorkEligiblePurpose(v.visitPurpose),
+    (v2) => !isLegacySiteVisit(v2) && !isWorkEligiblePurpose(v2.visitPurpose)
   );
   const eligibleWorkVisits = cycleVisits.filter(
-    (v) => !isLegacySiteVisit(v) && hasTransitionedToWorkPurpose(v),
+    (v2) => !isLegacySiteVisit(v2) && hasTransitionedToWorkPurpose(v2)
   );
   const cycleWorkDurationMs = completedWorkVisits.reduce(
-    (sum, v) =>
-      sum + (typeof v.duration === "number" && v.duration > 0 ? v.duration : 0),
-    0,
+    (sum, v2) => sum + (typeof v2.duration === "number" && v2.duration > 0 ? v2.duration : 0),
+    0
   );
-  const latestRelevantVisit =
-    cycleVisits.length > 0 ? cycleVisits[cycleVisits.length - 1] : null;
-  const latestCompletedWorkVisit =
-    completedWorkVisits.length > 0
-      ? completedWorkVisits[completedWorkVisits.length - 1]
-      : null;
-  const cycleVerifications = cycleVisits.map((v) => ({
-    visit: v,
-    verification: resolveEffectiveVisitVerification(v),
+  const latestRelevantVisit = cycleVisits.length > 0 ? cycleVisits[cycleVisits.length - 1] : null;
+  const latestCompletedWorkVisit = completedWorkVisits.length > 0 ? completedWorkVisits[completedWorkVisits.length - 1] : null;
+  const cycleVerifications = cycleVisits.map((v2) => ({
+    visit: v2,
+    verification: resolveEffectiveVisitVerification(v2)
   }));
   const hasPendingExceptionReview = cycleVerifications.some(
-    (item) => item.verification.hasPendingReview,
+    (item) => item.verification.hasPendingReview
   );
   const hasRejectedExceptionReview = cycleVerifications.some(
-    (item) => item.verification.hasRejectedReview,
+    (item) => item.verification.hasRejectedReview
   );
-  const isLocationVerificationSatisfied =
-    cycleVerifications.length === 0
-      ? null
-      : cycleVerifications.every(
-          (item) => item.verification.isCompliantForVisit,
-        );
+  const isLocationVerificationSatisfied = cycleVerifications.length === 0 ? null : cycleVerifications.every((item) => item.verification.isCompliantForVisit);
   const hasEligibleWorkVisit = cycleVisits.some(
-    (v) =>
-      hasTransitionedToWorkPurpose(v) && isExceptionApprovedForCompliance(v),
+    (v2) => hasTransitionedToWorkPurpose(v2) && isExceptionApprovedForCompliance(v2)
   );
   const hasEligibleWorkVisitRecorded = eligibleWorkVisits.length > 0;
-  const hasEligibleWorkVisitCheckedOut = completedWorkVisits.some((v) =>
-    isExceptionApprovedForCompliance(v),
+  const hasEligibleWorkVisitCheckedOut = completedWorkVisits.some(
+    (v2) => isExceptionApprovedForCompliance(v2)
   );
   const hasCompletedWorkVisit = Boolean(qualifyingVisit);
-  const hasWorkCompletedOutcome = completedCycleVisits.some((v) =>
-    isStrictFinalSubmissionOutcome(v),
+  const hasWorkCompletedOutcome = completedCycleVisits.some(
+    (v2) => isStrictFinalSubmissionOutcome(v2)
   );
   let operationalStatus = "work_not_started";
   let operationalStatusLabel = "Work Not Started";
-  let operationalStatusDescription =
-    "No site visit has been recorded in the current work cycle.";
+  let operationalStatusDescription = "No site visit has been recorded in the current work cycle.";
   if (hasCompletedWorkVisit && !activeVisitOnIssue) {
     operationalStatus = "compliant";
     operationalStatusLabel = "Compliant";
-    operationalStatusDescription =
-      "Eligible work visit completed with Work Completed outcome and satisfied location verification.";
+    operationalStatusDescription = "Eligible work visit completed with Work Completed outcome and satisfied location verification.";
   } else if (conflictingActiveVisit && !activeVisitOnIssue) {
     operationalStatus = "active_visit_conflict";
     operationalStatusLabel = "Active Visit Elsewhere";
     operationalStatusDescription = conflictMsg;
-  } else if (
-    hasWorkCompletedOutcome &&
-    !hasCompletedWorkVisit &&
-    completedWorkVisits.some(
-      (v) => resolveEffectiveVisitVerification(v).hasRejectedReview,
-    )
-  ) {
+  } else if (hasWorkCompletedOutcome && !hasCompletedWorkVisit && completedWorkVisits.some((v2) => resolveEffectiveVisitVerification(v2).hasRejectedReview)) {
     operationalStatus = "exception_rejected";
     operationalStatusLabel = "Exception Rejected";
-    operationalStatusDescription =
-      "Location exception on the completed work visit was rejected and requires a new verified visit.";
-  } else if (
-    (hasWorkCompletedOutcome && !hasCompletedWorkVisit) ||
-    (activeVisitInCycle &&
-      resolveEffectiveVisitVerification(activeVisitInCycle).hasPendingReview)
-  ) {
+    operationalStatusDescription = "Location exception on the completed work visit was rejected and requires a new verified visit.";
+  } else if (hasWorkCompletedOutcome && !hasCompletedWorkVisit || activeVisitInCycle && resolveEffectiveVisitVerification(activeVisitInCycle).hasPendingReview) {
     operationalStatus = "awaiting_location_review";
     operationalStatusLabel = "Awaiting Location Review";
-    operationalStatusDescription = activeVisitInCycle
-      ? "Active visit location exception is awaiting Unit Officer review."
-      : "Work completion is recorded, awaiting Unit Officer location exception review.";
-  } else if (
-    activeVisitInCycle &&
-    resolveEffectiveVisitVerification(activeVisitInCycle).hasRejectedReview
-  ) {
+    operationalStatusDescription = activeVisitInCycle ? "Active visit location exception is awaiting Unit Officer review." : "Work completion is recorded, awaiting Unit Officer location exception review.";
+  } else if (activeVisitInCycle && resolveEffectiveVisitVerification(activeVisitInCycle).hasRejectedReview) {
     operationalStatus = "exception_rejected";
     operationalStatusLabel = "Exception Rejected";
-    operationalStatusDescription =
-      "Active visit location exception was rejected. Cancel and check in again within 500 metres.";
-  } else if (
-    activeVisitInCycle &&
-    isWorkEligiblePurpose(activeVisitInCycle.visitPurpose)
-  ) {
+    operationalStatusDescription = "Active visit location exception was rejected. Cancel and check in again within 500 metres.";
+  } else if (activeVisitInCycle && isWorkEligiblePurpose(activeVisitInCycle.visitPurpose)) {
     operationalStatus = "work_in_progress";
     operationalStatusLabel = "Work In Progress";
-    operationalStatusDescription =
-      "An eligible work visit is currently active on site. Check out with Work Completed once finished.";
+    operationalStatusDescription = "An eligible work visit is currently active on site. Check out with Work Completed once finished.";
   } else if (completedWorkVisits.length > 0 && !hasWorkCompletedOutcome) {
     operationalStatus = "further_work_required";
     operationalStatusLabel = "Further Work Required";
-    const lastWorkOutcomeLabel = latestCompletedWorkVisit?.visitOutcome
-      ? getVisitOutcomeLabel(latestCompletedWorkVisit.visitOutcome)
-      : "Partial completion";
+    const lastWorkOutcomeLabel = latestCompletedWorkVisit?.visitOutcome ? getVisitOutcomeLabel(latestCompletedWorkVisit.visitOutcome) : "Partial completion";
     operationalStatusDescription = `Previous work visit ended with "${lastWorkOutcomeLabel}". A subsequent visit ending in Work Completed is required before submission.`;
   } else if (preliminaryCompletedVisits.length > 0 || activeVisitInCycle) {
     operationalStatus = "work_not_started";
-    operationalStatusLabel = hasPendingExceptionReview
-      ? "Awaiting Location Review"
-      : "Work Not Started";
+    operationalStatusLabel = hasPendingExceptionReview ? "Awaiting Location Review" : "Work Not Started";
     if (activeVisitInCycle) {
-      operationalStatusDescription = `Active preliminary visit (${getVisitPurposeLabel(activeVisitInCycle.visitPurpose, activeVisitInCycle.customPurpose)}). Transition purpose or start an eligible work visit before starting repair.`;
+      operationalStatusDescription = `Active preliminary visit (${getVisitPurposeLabel(
+        activeVisitInCycle.visitPurpose,
+        activeVisitInCycle.customPurpose
+      )}). Transition purpose or start an eligible work visit before starting repair.`;
     } else {
-      operationalStatusDescription = `${preliminaryCompletedVisits.length} preliminary visit${preliminaryCompletedVisits.length === 1 ? "" : "s"} completed (${preliminaryCompletedVisits
-        .map((v) => getVisitPurposeLabel(v.visitPurpose, v.customPurpose))
-        .join(
-          ", ",
-        )}). An eligible work visit is required before starting work.`;
+      operationalStatusDescription = `${preliminaryCompletedVisits.length} preliminary visit${preliminaryCompletedVisits.length === 1 ? "" : "s"} completed (${preliminaryCompletedVisits.map((v2) => getVisitPurposeLabel(v2.visitPurpose, v2.customPurpose)).join(", ")}). An eligible work visit is required before starting work.`;
     }
   } else if (hasPendingExceptionReview) {
     operationalStatus = "awaiting_location_review";
     operationalStatusLabel = "Awaiting Location Review";
-    operationalStatusDescription =
-      "A location exception is awaiting Unit Officer review.";
+    operationalStatusDescription = "A location exception is awaiting Unit Officer review.";
   }
   return {
     enforceCheckInForWork: SITE_VISIT_POLICY.ENFORCE_CHECKIN_FOR_WORK,
-    enforceCheckInForEvidenceUpload:
-      SITE_VISIT_POLICY.ENFORCE_CHECKIN_FOR_EVIDENCE_UPLOAD,
-    enforceCheckOutForSubmission:
-      SITE_VISIT_POLICY.ENFORCE_CHECKOUT_FOR_SUBMISSION,
+    enforceCheckInForEvidenceUpload: SITE_VISIT_POLICY.ENFORCE_CHECKIN_FOR_EVIDENCE_UPLOAD,
+    enforceCheckOutForSubmission: SITE_VISIT_POLICY.ENFORCE_CHECKOUT_FOR_SUBMISSION,
     workCycle: currentWorkCycle,
     canStartWork: startWorkDecision.allowed,
     canUploadEvidence: uploadEvidenceDecision.allowed,
@@ -1293,7 +1034,7 @@ export async function evaluateIssueVisitCompliance(ctx, params) {
     actions: {
       startWork: startWorkDecision,
       uploadEvidence: uploadEvidenceDecision,
-      submitResolution: submitResolutionDecision,
+      submitResolution: submitResolutionDecision
     },
     relevantVisitCount: cycleVisits.length,
     completedCycleVisitCount: completedCycleVisits.length,
@@ -1317,12 +1058,12 @@ export async function evaluateIssueVisitCompliance(ctx, params) {
     latestRelevantVisit,
     cycleWorkDurationMs,
     totalCycleDurationMs,
-    legacyVisitCount: cycleVisits.filter((v) => isLegacySiteVisit(v)).length,
+    legacyVisitCount: cycleVisits.filter((v2) => isLegacySiteVisit(v2)).length,
     conflictingActiveVisit,
-    conflictingIssueSummary,
+    conflictingIssueSummary
   };
 }
-export const checkInToIssue = mutation({
+const checkInToIssue = mutation({
   args: {
     userId: v.id("users"),
     issueId: v.id("issues"),
@@ -1333,33 +1074,27 @@ export const checkInToIssue = mutation({
     isMocked: v.optional(v.boolean()),
     visitPurpose: v.optional(siteVisitPurposeValidator),
     customPurpose: v.optional(v.string()),
-    checkInNotes: v.optional(v.string()),
+    checkInNotes: v.optional(v.string())
   },
   handler: async (ctx, args) => {
-    const { user, officer } = await resolveApprovedFieldOfficer(
-      ctx,
-      args.userId,
-    );
+    const { user, officer } = await resolveApprovedFieldOfficer(ctx, args.userId);
     const issue = await ctx.db.get(args.issueId);
     if (!issue) {
       throw new ConvexError("Issue not found.");
     }
-    if (
-      !issue.assignedFieldOfficer ||
-      issue.assignedFieldOfficer !== officer.userId
-    ) {
+    if (!issue.assignedFieldOfficer || issue.assignedFieldOfficer !== officer.userId) {
       throw new ConvexError("Unauthorized: this issue is not assigned to you.");
     }
     if (!isIssueEligibleForSiteVisit(issue.status)) {
       throw new ConvexError(
-        `Site check-in is not permitted while the issue status is "${issue.status}".`,
+        `Site check-in is not permitted while the issue status is "${issue.status}".`
       );
     }
     const normalizedPurpose = normalizeCheckInPurposeArgs({
       issue,
       visitPurpose: args.visitPurpose,
       customPurpose: args.customPurpose,
-      checkInNotes: args.checkInNotes,
+      checkInNotes: args.checkInNotes
     });
     const now = Date.now();
     await checkRateLimitCooldown(ctx, officer._id, now);
@@ -1367,7 +1102,7 @@ export const checkInToIssue = mutation({
     const issueCoords = parseCoordinates(issue.latitude, issue.longitude);
     if (!issueCoords || !isValidCoordinates(issueCoords)) {
       throw new ConvexError(
-        "Issue coordinates are missing or invalid. Please submit a Location Exception for review.",
+        "Issue coordinates are missing or invalid. Please submit a Location Exception for review."
       );
     }
     const gpsValidation = validateGpsReading(
@@ -1376,34 +1111,27 @@ export const checkInToIssue = mutation({
         longitude: args.longitude,
         accuracy: args.accuracy,
         sampledAt: args.sampledAt,
-        isMocked: args.isMocked,
+        isMocked: args.isMocked
       },
-      now,
+      now
     );
     if (!gpsValidation.valid) {
       throw new ConvexError(gpsValidation.message);
     }
     const distanceMeters = roundDistanceMeters(
-      calculateStraightLineDistanceMeters(
-        gpsValidation.coordinates,
-        issueCoords,
-      ),
+      calculateStraightLineDistanceMeters(gpsValidation.coordinates, issueCoords)
     );
     if (distanceMeters < 0 || !Number.isFinite(distanceMeters)) {
-      throw new ConvexError(
-        "Unable to compute distance to the issue location.",
-      );
+      throw new ConvexError("Unable to compute distance to the issue location.");
     }
     if (distanceMeters > SITE_VISIT_CONFIG.CHECK_IN_RADIUS_METRES) {
       throw new ConvexError(
-        `You are ${formatDistance(distanceMeters)} from the issue location (permitted check-in radius: ${SITE_VISIT_CONFIG.CHECK_IN_RADIUS_METRES} m). Move closer or submit a Location Exception.`,
+        `You are ${formatDistance(distanceMeters)} from the issue location (permitted check-in radius: ${SITE_VISIT_CONFIG.CHECK_IN_RADIUS_METRES} m). Move closer or submit a Location Exception.`
       );
     }
     const isMocked = args.isMocked === true;
     const verificationStatus = isMocked ? "requires_review" : "verified";
-    const exceptionReason = isMocked
-      ? "Mock/simulated GPS location indicator detected during check-in."
-      : undefined;
+    const exceptionReason = isMocked ? "Mock/simulated GPS location indicator detected during check-in." : void 0;
     const currentWorkCycle = resolveIssueWorkCycle(issue);
     if (typeof issue.workCycle !== "number") {
       await ctx.db.patch(issue._id, { workCycle: currentWorkCycle });
@@ -1421,40 +1149,35 @@ export const checkInToIssue = mutation({
       visitPurpose: normalizedPurpose.visitPurpose,
       customPurpose: normalizedPurpose.customPurpose,
       checkInNotes: normalizedPurpose.checkInNotes,
-      purposeHistory: normalizedPurpose.visitPurpose ? [] : undefined,
+      purposeHistory: normalizedPurpose.visitPurpose ? [] : void 0,
       workCycle: currentWorkCycle,
       status: "active",
       verificationStatus,
       exceptionReason,
-      exceptionReviewStatus: isMocked ? "pending" : undefined,
-      checkInExceptionReview: isMocked
-        ? {
-            status: "pending",
-            reason: exceptionReason,
-            requestedAt: now,
-          }
-        : undefined,
+      exceptionReviewStatus: isMocked ? "pending" : void 0,
+      checkInExceptionReview: isMocked ? {
+        status: "pending",
+        reason: exceptionReason,
+        requestedAt: now
+      } : void 0,
       isExceptionVisit: false,
-      isMockedCheckIn: isMocked ? true : undefined,
+      isMockedCheckIn: isMocked ? true : void 0,
       createdAt: now,
-      updatedAt: now,
+      updatedAt: now
     });
     const officerName = user.fullName || officer.fullName || "Field Officer";
-    const purposeSuffix = normalizedPurpose.visitPurpose
-      ? ` Purpose: ${getVisitPurposeLabel(normalizedPurpose.visitPurpose, normalizedPurpose.customPurpose)}.`
-      : "";
-    const notesSuffix = normalizedPurpose.checkInNotes
-      ? `\nCheck-in note: ${normalizedPurpose.checkInNotes}`
-      : "";
+    const purposeSuffix = normalizedPurpose.visitPurpose ? ` Purpose: ${getVisitPurposeLabel(normalizedPurpose.visitPurpose, normalizedPurpose.customPurpose)}.` : "";
+    const notesSuffix = normalizedPurpose.checkInNotes ? `
+Check-in note: ${normalizedPurpose.checkInNotes}` : "";
     await ctx.db.insert("issueUpdates", {
       issueId: args.issueId,
       status: issue.status,
-      comment: `Field Officer ${officerName} checked in at the issue site (${formatDistance(distanceMeters)} from reported pin, accuracy ±${Math.round(gpsValidation.accuracy)} m).${purposeSuffix}${isMocked ? " Marked as Requires Review due to simulated GPS detection." : ""}${notesSuffix}`,
+      comment: `Field Officer ${officerName} checked in at the issue site (${formatDistance(distanceMeters)} from reported pin, accuracy \xB1${Math.round(gpsValidation.accuracy)} m).${purposeSuffix}${isMocked ? " Marked as Requires Review due to simulated GPS detection." : ""}${notesSuffix}`,
       updatedBy: officer.userId,
       role: "field_officer",
       attachments: [],
       scope: "officer",
-      createdAt: now,
+      createdAt: now
     });
     await auditIssueActionMobile(ctx, {
       issue,
@@ -1469,110 +1192,81 @@ export const checkInToIssue = mutation({
         workCycle: currentWorkCycle,
         checkInDistance: distanceMeters,
         checkInAccuracy: gpsValidation.accuracy,
-        verificationStatus,
+        verificationStatus
       },
       reason: exceptionReason,
-      description: `Field Officer ${officerName} checked in to issue ${issue.issueCode} (${distanceMeters} m, ${verificationStatus}${
-        normalizedPurpose.visitPurpose
-          ? `, ${getVisitPurposeLabel(normalizedPurpose.visitPurpose, normalizedPurpose.customPurpose)}`
-          : ""
-      }).`,
+      description: `Field Officer ${officerName} checked in to issue ${issue.issueCode} (${distanceMeters} m, ${verificationStatus}${normalizedPurpose.visitPurpose ? `, ${getVisitPurposeLabel(normalizedPurpose.visitPurpose, normalizedPurpose.customPurpose)}` : ""}).`
     });
     const createdVisit = await ctx.db.get(visitId);
     return {
       visitId,
       visit: createdVisit,
       distanceMeters,
-      verificationStatus,
+      verificationStatus
     };
-  },
+  }
 });
-export const changeVisitPurpose = mutation({
+const changeVisitPurpose = mutation({
   args: {
     userId: v.id("users"),
     visitId: v.id("fieldVisits"),
     newPurpose: siteVisitPurposeValidator,
     reason: v.string(),
-    newCustomPurpose: v.optional(v.string()),
+    newCustomPurpose: v.optional(v.string())
   },
   handler: async (ctx, args) => {
-    const { user, officer } = await resolveApprovedFieldOfficer(
-      ctx,
-      args.userId,
-    );
+    const { user, officer } = await resolveApprovedFieldOfficer(ctx, args.userId);
     const visit = await ctx.db.get(args.visitId);
     if (!visit) {
       throw new ConvexError("Site visit record not found.");
     }
     if (visit.fieldOfficerId !== officer._id) {
-      throw new ConvexError(
-        "Unauthorized: you can only update your own active site visit.",
-      );
+      throw new ConvexError("Unauthorized: you can only update your own active site visit.");
     }
     if (visit.status !== "active") {
-      throw new ConvexError(
-        "Visit purpose can only be changed while the visit is active.",
-      );
+      throw new ConvexError("Visit purpose can only be changed while the visit is active.");
     }
     if (!visit.visitPurpose || !isVisitPurpose(visit.visitPurpose)) {
       throw new ConvexError(
-        "Cannot change purpose on a legacy site visit that has no initial visit purpose recorded.",
+        "Cannot change purpose on a legacy site visit that has no initial visit purpose recorded."
       );
     }
     const issue = await ctx.db.get(visit.issueId);
     if (!issue) {
       throw new ConvexError("Associated issue not found.");
     }
-    if (
-      !issue.assignedFieldOfficer ||
-      issue.assignedFieldOfficer !== officer.userId
-    ) {
-      throw new ConvexError(
-        "Unauthorized: this issue is no longer assigned to you.",
-      );
+    if (!issue.assignedFieldOfficer || issue.assignedFieldOfficer !== officer.userId) {
+      throw new ConvexError("Unauthorized: this issue is no longer assigned to you.");
     }
     if (!isIssueEligibleForSiteVisit(issue.status)) {
       throw new ConvexError(
-        `Visit purpose cannot be changed while the issue status is "${issue.status}".`,
+        `Visit purpose cannot be changed while the issue status is "${issue.status}".`
       );
     }
     const transition = canTransitionVisitPurpose({
       currentPurpose: visit.visitPurpose,
       newPurpose: args.newPurpose,
-      issue,
+      issue
     });
     if (!transition.allowed) {
-      throw new ConvexError(
-        transition.reason ?? "Invalid visit purpose transition.",
-      );
+      throw new ConvexError(transition.reason ?? "Invalid visit purpose transition.");
     }
     const cleanReason = args.reason.trim();
-    if (
-      cleanReason.length < SITE_VISIT_POLICY.MIN_PURPOSE_CHANGE_REASON_LENGTH
-    ) {
+    if (cleanReason.length < SITE_VISIT_POLICY.MIN_PURPOSE_CHANGE_REASON_LENGTH) {
       throw new ConvexError(
-        `Please enter a clear reason for changing visit purpose (at least ${SITE_VISIT_POLICY.MIN_PURPOSE_CHANGE_REASON_LENGTH} characters).`,
+        `Please enter a clear reason for changing visit purpose (at least ${SITE_VISIT_POLICY.MIN_PURPOSE_CHANGE_REASON_LENGTH} characters).`
       );
     }
-    if (
-      cleanReason.length > SITE_VISIT_POLICY.MAX_PURPOSE_CHANGE_REASON_LENGTH
-    ) {
+    if (cleanReason.length > SITE_VISIT_POLICY.MAX_PURPOSE_CHANGE_REASON_LENGTH) {
       throw new ConvexError(
-        `Purpose change reason must be ${SITE_VISIT_POLICY.MAX_PURPOSE_CHANGE_REASON_LENGTH} characters or less.`,
+        `Purpose change reason must be ${SITE_VISIT_POLICY.MAX_PURPOSE_CHANGE_REASON_LENGTH} characters or less.`
       );
     }
-    const cleanNewCustomPurpose = validateCustomPurposeText(
-      args.newPurpose,
-      args.newCustomPurpose,
-    );
-    const existingHistory = Array.isArray(visit.purposeHistory)
-      ? visit.purposeHistory
-      : [];
-    if (
-      existingHistory.length >= SITE_VISIT_POLICY.MAX_PURPOSE_HISTORY_ENTRIES
-    ) {
+    const cleanNewCustomPurpose = validateCustomPurposeText(args.newPurpose, args.newCustomPurpose);
+    const existingHistory = Array.isArray(visit.purposeHistory) ? visit.purposeHistory : [];
+    if (existingHistory.length >= SITE_VISIT_POLICY.MAX_PURPOSE_HISTORY_ENTRIES) {
       throw new ConvexError(
-        `Maximum of ${SITE_VISIT_POLICY.MAX_PURPOSE_HISTORY_ENTRIES} purpose changes reached for a single site visit.`,
+        `Maximum of ${SITE_VISIT_POLICY.MAX_PURPOSE_HISTORY_ENTRIES} purpose changes reached for a single site visit.`
       );
     }
     const now = Date.now();
@@ -1581,37 +1275,29 @@ export const changeVisitPurpose = mutation({
       newPurpose: args.newPurpose,
       reason: cleanReason,
       changedAt: now,
-      previousCustomPurpose:
-        visit.visitPurpose === "other" ? visit.customPurpose : undefined,
-      newCustomPurpose: cleanNewCustomPurpose,
+      previousCustomPurpose: visit.visitPurpose === "other" ? visit.customPurpose : void 0,
+      newCustomPurpose: cleanNewCustomPurpose
     };
     const nextHistory = [...existingHistory, historyEntry];
-    // Purpose transition NEVER clears or bypasses exceptionReviewStatus / verificationStatus
-    // and NEVER alters checkInTime or initialVisitPurpose.
     await ctx.db.patch(visit._id, {
       visitPurpose: args.newPurpose,
       customPurpose: cleanNewCustomPurpose,
       purposeHistory: nextHistory,
-      updatedAt: now,
+      updatedAt: now
     });
     const officerName = user.fullName || officer.fullName || "Field Officer";
-    const prevLabel = getVisitPurposeLabel(
-      visit.visitPurpose,
-      visit.customPurpose,
-    );
-    const nextLabel = getVisitPurposeLabel(
-      args.newPurpose,
-      cleanNewCustomPurpose,
-    );
+    const prevLabel = getVisitPurposeLabel(visit.visitPurpose, visit.customPurpose);
+    const nextLabel = getVisitPurposeLabel(args.newPurpose, cleanNewCustomPurpose);
     await ctx.db.insert("issueUpdates", {
       issueId: issue._id,
       status: issue.status,
-      comment: `Field Officer ${officerName} changed site visit purpose from "${prevLabel}" to "${nextLabel}".\nReason: ${cleanReason}`,
+      comment: `Field Officer ${officerName} changed site visit purpose from "${prevLabel}" to "${nextLabel}".
+Reason: ${cleanReason}`,
       updatedBy: officer.userId,
       role: "field_officer",
       attachments: [],
       scope: "officer",
-      createdAt: now,
+      createdAt: now
     });
     await auditIssueActionMobile(ctx, {
       issue,
@@ -1622,16 +1308,16 @@ export const changeVisitPurpose = mutation({
       oldValue: {
         visitId: String(visit._id),
         visitPurpose: visit.visitPurpose,
-        customPurpose: visit.customPurpose ?? null,
+        customPurpose: visit.customPurpose ?? null
       },
       newValue: {
         visitId: String(visit._id),
         visitPurpose: args.newPurpose,
         customPurpose: cleanNewCustomPurpose ?? null,
-        historyCount: nextHistory.length,
+        historyCount: nextHistory.length
       },
       reason: cleanReason,
-      description: `Field Officer ${officerName} changed visit purpose on issue ${issue.issueCode} from ${prevLabel} to ${nextLabel}.`,
+      description: `Field Officer ${officerName} changed visit purpose on issue ${issue.issueCode} from ${prevLabel} to ${nextLabel}.`
     });
     const updatedVisit = await ctx.db.get(visit._id);
     return {
@@ -1639,11 +1325,11 @@ export const changeVisitPurpose = mutation({
       visit: updatedVisit,
       previousPurpose: visit.visitPurpose,
       newPurpose: args.newPurpose,
-      purposeHistory: nextHistory,
+      purposeHistory: nextHistory
     };
-  },
+  }
 });
-export const checkOutFromIssue = mutation({
+const checkOutFromIssue = mutation({
   args: {
     userId: v.id("users"),
     visitId: v.id("fieldVisits"),
@@ -1654,50 +1340,47 @@ export const checkOutFromIssue = mutation({
     isMocked: v.optional(v.boolean()),
     bypassGpsReason: v.optional(v.string()),
     visitOutcome: v.optional(siteVisitOutcomeValidator),
-    checkOutNotes: v.optional(v.string()),
+    checkOutNotes: v.optional(v.string())
   },
   handler: async (ctx, args) => {
-    const { user, officer } = await resolveApprovedFieldOfficer(
-      ctx,
-      args.userId,
-    );
+    const { user, officer } = await resolveApprovedFieldOfficer(ctx, args.userId);
     const visit = await ctx.db.get(args.visitId);
     if (!visit) {
       throw new ConvexError("Site visit record not found.");
     }
     if (visit.fieldOfficerId !== officer._id) {
-      throw new ConvexError(
-        "Unauthorized: you can only check out of your own site visit.",
-      );
+      throw new ConvexError("Unauthorized: you can only check out of your own site visit.");
     }
     if (visit.status !== "active") {
-      throw new ConvexError(
-        "This site visit has already been completed or cancelled.",
-      );
+      throw new ConvexError("This site visit has already been completed or cancelled.");
     }
     const issue = await ctx.db.get(visit.issueId);
     if (!issue) {
       throw new ConvexError("Associated issue not found.");
     }
-    if (
-      !issue.assignedFieldOfficer ||
-      issue.assignedFieldOfficer !== officer.userId
-    ) {
-      throw new ConvexError(
-        "Unauthorized: this issue is no longer assigned to you.",
-      );
+    if (!issue.assignedFieldOfficer || issue.assignedFieldOfficer !== officer.userId) {
+      throw new ConvexError("Unauthorized: this issue is no longer assigned to you.");
     }
     const normalizedCheckOut = normalizeCheckOutDetails({
       visit,
       visitOutcome: args.visitOutcome,
-      checkOutNotes: args.checkOutNotes,
+      checkOutNotes: args.checkOutNotes
     });
+    if (normalizedCheckOut.visitOutcome === "work_completed") {
+      const checklistCompliance = await resolveIssueChecklistComplianceForVisits(
+        ctx,
+        issue,
+        normalizedCheckOut.visitOutcome
+      );
+      if (!checklistCompliance.canCompleteWorkCheckout) {
+        throw new ConvexError(
+          checklistCompliance.blockingReasons[0] || "All mandatory Work Checklist tasks and required evidence must be completed before checking out with Work Completed."
+        );
+      }
+    }
     const now = Date.now();
     const issueCoords = parseCoordinates(issue.latitude, issue.longitude);
-    const hasClientGps =
-      typeof args.latitude === "number" &&
-      typeof args.longitude === "number" &&
-      typeof args.accuracy === "number";
+    const hasClientGps = typeof args.latitude === "number" && typeof args.longitude === "number" && typeof args.accuracy === "number";
     let checkOutLatitude = 0;
     let checkOutLongitude = 0;
     let checkOutAccuracy = -1;
@@ -1709,36 +1392,24 @@ export const checkOutFromIssue = mutation({
     const departureExceptionReasons = [];
     const isMocked = args.isMocked === true;
     if (args.bypassGpsReason && args.bypassGpsReason.trim().length > 0) {
-      const cleanBypass = args.bypassGpsReason
-        .trim()
-        .slice(0, SITE_VISIT_POLICY.MAX_EXCEPTION_TEXT_LENGTH);
+      const cleanBypass = args.bypassGpsReason.trim().slice(0, SITE_VISIT_POLICY.MAX_EXCEPTION_TEXT_LENGTH);
       if (cleanBypass.length < SITE_VISIT_POLICY.MIN_EXCEPTION_REASON_LENGTH) {
         throw new ConvexError(
-          "Please provide a clear reason to check out without GPS verification.",
+          "Please provide a clear reason to check out without GPS verification."
         );
       }
-      if (
-        hasClientGps &&
-        isValidCoordinates({
-          latitude: args.latitude,
-          longitude: args.longitude,
-        })
-      ) {
+      if (hasClientGps && isValidCoordinates({ latitude: args.latitude, longitude: args.longitude })) {
         checkOutLatitude = args.latitude;
         checkOutLongitude = args.longitude;
-        if (
-          typeof args.accuracy === "number" &&
-          Number.isFinite(args.accuracy) &&
-          args.accuracy >= 0
-        ) {
+        if (typeof args.accuracy === "number" && Number.isFinite(args.accuracy) && args.accuracy >= 0) {
           checkOutAccuracy = Math.round(args.accuracy * 100) / 100;
         }
         if (issueCoords && isValidCoordinates(issueCoords)) {
           checkOutDistance = roundDistanceMeters(
             calculateStraightLineDistanceMeters(
               { latitude: checkOutLatitude, longitude: checkOutLongitude },
-              issueCoords,
-            ),
+              issueCoords
+            )
           );
         }
       }
@@ -1747,10 +1418,7 @@ export const checkOutFromIssue = mutation({
       departureNeedsReview = true;
       const bypassMsg = `Check-out without verified GPS: ${cleanBypass}`;
       departureExceptionReasons.push(bypassMsg);
-      updatedExceptionReason = appendReasonText(
-        updatedExceptionReason,
-        bypassMsg,
-      );
+      updatedExceptionReason = appendReasonText(updatedExceptionReason, bypassMsg);
     } else {
       if (!hasClientGps) {
         throw new ConvexError("Current GPS location is required to check out.");
@@ -1761,9 +1429,9 @@ export const checkOutFromIssue = mutation({
           longitude: args.longitude,
           accuracy: args.accuracy,
           sampledAt: args.sampledAt,
-          isMocked,
+          isMocked
         },
-        now,
+        now
       );
       if (!gpsValidation.valid) {
         throw new ConvexError(gpsValidation.message);
@@ -1773,57 +1441,36 @@ export const checkOutFromIssue = mutation({
       checkOutAccuracy = gpsValidation.accuracy;
       if (issueCoords && isValidCoordinates(issueCoords)) {
         checkOutDistance = roundDistanceMeters(
-          calculateStraightLineDistanceMeters(
-            gpsValidation.coordinates,
-            issueCoords,
-          ),
+          calculateStraightLineDistanceMeters(gpsValidation.coordinates, issueCoords)
         );
       } else {
         verificationStatus = "requires_review";
         departureNeedsReview = true;
-        const missingCoordsMsg =
-          "Issue coordinates unavailable during check-out verification.";
+        const missingCoordsMsg = "Issue coordinates unavailable during check-out verification.";
         departureExceptionReasons.push(missingCoordsMsg);
-        updatedExceptionReason = appendReasonText(
-          updatedExceptionReason,
-          missingCoordsMsg,
-        );
+        updatedExceptionReason = appendReasonText(updatedExceptionReason, missingCoordsMsg);
       }
-      if (
-        checkOutDistance >= 0 &&
-        checkOutDistance > SITE_VISIT_CONFIG.CHECK_OUT_RADIUS_METRES
-      ) {
+      if (checkOutDistance >= 0 && checkOutDistance > SITE_VISIT_CONFIG.CHECK_OUT_RADIUS_METRES) {
         verificationStatus = "requires_review";
         departureNeedsReview = true;
         const outRadiusMsg = `Check-out recorded ${formatDistance(checkOutDistance)} from site (outside ${SITE_VISIT_CONFIG.CHECK_OUT_RADIUS_METRES} m radius).`;
         departureExceptionReasons.push(outRadiusMsg);
-        updatedExceptionReason = appendReasonText(
-          updatedExceptionReason,
-          outRadiusMsg,
-        );
+        updatedExceptionReason = appendReasonText(updatedExceptionReason, outRadiusMsg);
       }
       if (isMocked) {
         verificationStatus = "requires_review";
         departureNeedsReview = true;
-        const mockedMsg =
-          "Mock/simulated GPS location indicator detected during check-out.";
+        const mockedMsg = "Mock/simulated GPS location indicator detected during check-out.";
         departureExceptionReasons.push(mockedMsg);
-        updatedExceptionReason = appendReasonText(
-          updatedExceptionReason,
-          mockedMsg,
-        );
+        updatedExceptionReason = appendReasonText(updatedExceptionReason, mockedMsg);
       }
     }
     const duration = Math.max(0, now - visit.checkInTime);
-    const nextCheckOutExceptionReview = departureNeedsReview
-      ? {
-          status: "pending",
-          reason: departureExceptionReasons.join("; "),
-          requestedAt: now,
-        }
-      : visit.checkOutExceptionReview;
-    // Preserve any existing arrival review (whether pending, approved, or rejected).
-    // Valid GPS check-out must NEVER reopen an already approved arrival exception or fabricate departure review.
+    const nextCheckOutExceptionReview = departureNeedsReview ? {
+      status: "pending",
+      reason: departureExceptionReasons.join("; "),
+      requestedAt: now
+    } : visit.checkOutExceptionReview;
     const nextEffective = resolveEffectiveVisitVerification({
       ...visit,
       status: "completed",
@@ -1833,10 +1480,9 @@ export const checkOutFromIssue = mutation({
       checkOutDistance,
       exceptionReason: updatedExceptionReason,
       checkInExceptionReview: visit.checkInExceptionReview,
-      checkOutExceptionReview: nextCheckOutExceptionReview,
+      checkOutExceptionReview: nextCheckOutExceptionReview
     });
-    const nextExceptionReviewStatus =
-      nextEffective.aggregateReviewStatus ?? visit.exceptionReviewStatus;
+    const nextExceptionReviewStatus = nextEffective.aggregateReviewStatus ?? visit.exceptionReviewStatus;
     await ctx.db.patch(visit._id, {
       checkOutTime: now,
       checkOutLatitude,
@@ -1853,35 +1499,25 @@ export const checkOutFromIssue = mutation({
       checkOutExceptionReview: nextCheckOutExceptionReview,
       isExceptionVisit,
       isMockedCheckOut: isMocked ? true : visit.isMockedCheckOut,
-      updatedAt: now,
+      updatedAt: now
     });
     const officerName = user.fullName || officer.fullName || "Field Officer";
-    const distanceNote =
-      checkOutDistance >= 0
-        ? `${formatDistance(checkOutDistance)} from reported pin`
-        : "distance N/A";
-    const purposeNote = visit.visitPurpose
-      ? ` Purpose: ${getVisitPurposeLabel(visit.visitPurpose, visit.customPurpose)}.`
-      : "";
-    const outcomeNote = normalizedCheckOut.visitOutcome
-      ? ` Outcome: ${getVisitOutcomeLabel(normalizedCheckOut.visitOutcome)}.`
-      : "";
-    const summaryNote = normalizedCheckOut.checkOutNotes
-      ? `\nSummary: ${normalizedCheckOut.checkOutNotes}`
-      : "";
+    const distanceNote = checkOutDistance >= 0 ? `${formatDistance(checkOutDistance)} from reported pin` : "distance N/A";
+    const purposeNote = visit.visitPurpose ? ` Purpose: ${getVisitPurposeLabel(visit.visitPurpose, visit.customPurpose)}.` : "";
+    const outcomeNote = normalizedCheckOut.visitOutcome ? ` Outcome: ${getVisitOutcomeLabel(normalizedCheckOut.visitOutcome)}.` : "";
+    const summaryNote = normalizedCheckOut.checkOutNotes ? `
+Summary: ${normalizedCheckOut.checkOutNotes}` : "";
     await ctx.db.insert("issueUpdates", {
       issueId: visit.issueId,
       status: issue.status,
-      comment: `Field Officer ${officerName} checked out from site (Duration: ${formatVisitDuration(duration)}, ${distanceNote}).${purposeNote}${outcomeNote}${
-        verificationStatus === "requires_review"
-          ? " Marked as Requires Review for Unit Officer inspection."
-          : ""
-      }${summaryNote}`,
+      comment: `Field Officer ${officerName} checked out from site (Duration: ${formatVisitDuration(
+        duration
+      )}, ${distanceNote}).${purposeNote}${outcomeNote}${verificationStatus === "requires_review" ? " Marked as Requires Review for Unit Officer inspection." : ""}${summaryNote}`,
       updatedBy: officer.userId,
       role: "field_officer",
       attachments: [],
       scope: "officer",
-      createdAt: now,
+      createdAt: now
     });
     if (departureNeedsReview && issue.assignedUnitOfficer) {
       await ctx.db.insert("notifications", {
@@ -1891,7 +1527,7 @@ export const checkOutFromIssue = mutation({
         message: `Field Officer ${officerName} checked out with a location variance/exception on "${issue.title}" and requires Unit Officer approval before final submission.`,
         type: "site_visit_exception",
         read: false,
-        createdAt: now,
+        createdAt: now
       });
     }
     await auditIssueActionMobile(ctx, {
@@ -1903,7 +1539,7 @@ export const checkOutFromIssue = mutation({
       oldValue: {
         visitId: String(visit._id),
         status: visit.status,
-        visitPurpose: visit.visitPurpose ?? null,
+        visitPurpose: visit.visitPurpose ?? null
       },
       newValue: {
         visitId: String(visit._id),
@@ -1913,14 +1549,12 @@ export const checkOutFromIssue = mutation({
         verificationStatus,
         exceptionReviewStatus: nextExceptionReviewStatus ?? null,
         visitPurpose: visit.visitPurpose ?? null,
-        visitOutcome: normalizedCheckOut.visitOutcome ?? null,
+        visitOutcome: normalizedCheckOut.visitOutcome ?? null
       },
       reason: updatedExceptionReason,
-      description: `Field Officer ${officerName} checked out of issue ${issue.issueCode} (${formatVisitDuration(duration)}, ${verificationStatus}${
-        normalizedCheckOut.visitOutcome
-          ? `, ${getVisitOutcomeLabel(normalizedCheckOut.visitOutcome)}`
-          : ""
-      }).`,
+      description: `Field Officer ${officerName} checked out of issue ${issue.issueCode} (${formatVisitDuration(
+        duration
+      )}, ${verificationStatus}${normalizedCheckOut.visitOutcome ? `, ${getVisitOutcomeLabel(normalizedCheckOut.visitOutcome)}` : ""}).`
     });
     const updatedVisit = await ctx.db.get(visit._id);
     return {
@@ -1929,11 +1563,11 @@ export const checkOutFromIssue = mutation({
       duration,
       checkOutDistance,
       verificationStatus,
-      exceptionReviewStatus: nextExceptionReviewStatus ?? null,
+      exceptionReviewStatus: nextExceptionReviewStatus ?? null
     };
-  },
+  }
 });
-export const requestLocationException = mutation({
+const requestLocationException = mutation({
   args: {
     userId: v.id("users"),
     issueId: v.id("issues"),
@@ -1946,43 +1580,36 @@ export const requestLocationException = mutation({
     isMocked: v.optional(v.boolean()),
     visitPurpose: v.optional(siteVisitPurposeValidator),
     customPurpose: v.optional(v.string()),
-    checkInNotes: v.optional(v.string()),
+    checkInNotes: v.optional(v.string())
   },
   handler: async (ctx, args) => {
-    const { user, officer } = await resolveApprovedFieldOfficer(
-      ctx,
-      args.userId,
-    );
+    const { user, officer } = await resolveApprovedFieldOfficer(ctx, args.userId);
     const issue = await ctx.db.get(args.issueId);
     if (!issue) {
       throw new ConvexError("Issue not found.");
     }
-    if (
-      !issue.assignedFieldOfficer ||
-      issue.assignedFieldOfficer !== officer.userId
-    ) {
+    if (!issue.assignedFieldOfficer || issue.assignedFieldOfficer !== officer.userId) {
       throw new ConvexError("Unauthorized: this issue is not assigned to you.");
     }
     if (!isIssueEligibleForSiteVisit(issue.status)) {
       throw new ConvexError(
-        `Location exception cannot be logged while the issue status is "${issue.status}".`,
+        `Location exception cannot be logged while the issue status is "${issue.status}".`
       );
     }
     const baseReason = args.reason.trim();
     const extraDetails = args.details?.trim() ?? "";
-    const combinedReason = (
-      extraDetails ? `${baseReason}: ${extraDetails}` : baseReason
-    ).slice(0, SITE_VISIT_POLICY.MAX_EXCEPTION_TEXT_LENGTH);
+    const combinedReason = (extraDetails ? `${baseReason}: ${extraDetails}` : baseReason).slice(
+      0,
+      SITE_VISIT_POLICY.MAX_EXCEPTION_TEXT_LENGTH
+    );
     if (baseReason.length < SITE_VISIT_POLICY.MIN_EXCEPTION_REASON_LENGTH) {
-      throw new ConvexError(
-        "Please select or enter a valid location exception reason.",
-      );
+      throw new ConvexError("Please select or enter a valid location exception reason.");
     }
     const normalizedPurpose = normalizeCheckInPurposeArgs({
       issue,
       visitPurpose: args.visitPurpose,
       customPurpose: args.customPurpose,
-      checkInNotes: args.checkInNotes,
+      checkInNotes: args.checkInNotes
     });
     const now = Date.now();
     await checkRateLimitCooldown(ctx, officer._id, now);
@@ -1992,43 +1619,28 @@ export const requestLocationException = mutation({
     let checkInAccuracy = -1;
     let checkInDistance = -1;
     const issueCoords = parseCoordinates(issue.latitude, issue.longitude);
-    const hasCoords =
-      typeof args.latitude === "number" &&
-      typeof args.longitude === "number" &&
-      isValidCoordinates({
-        latitude: args.latitude,
-        longitude: args.longitude,
-      });
+    const hasCoords = typeof args.latitude === "number" && typeof args.longitude === "number" && isValidCoordinates({ latitude: args.latitude, longitude: args.longitude });
     if (hasCoords) {
       const coords = {
         latitude: args.latitude,
-        longitude: args.longitude,
+        longitude: args.longitude
       };
       checkInLatitude = coords.latitude;
       checkInLongitude = coords.longitude;
-      if (
-        typeof args.accuracy === "number" &&
-        Number.isFinite(args.accuracy) &&
-        args.accuracy >= 0
-      ) {
+      if (typeof args.accuracy === "number" && Number.isFinite(args.accuracy) && args.accuracy >= 0) {
         checkInAccuracy = Math.round(args.accuracy * 100) / 100;
       }
       if (issueCoords && isValidCoordinates(issueCoords)) {
         checkInDistance = roundDistanceMeters(
-          calculateStraightLineDistanceMeters(coords, issueCoords),
+          calculateStraightLineDistanceMeters(coords, issueCoords)
         );
       }
     }
-    const finalExceptionReason =
-      args.isMocked === true
-        ? appendReasonText(combinedReason, "Simulated GPS indicator detected")
-        : combinedReason;
+    const finalExceptionReason = args.isMocked === true ? appendReasonText(combinedReason, "Simulated GPS indicator detected") : combinedReason;
     const currentWorkCycle = resolveIssueWorkCycle(issue);
     if (typeof issue.workCycle !== "number") {
       await ctx.db.patch(issue._id, { workCycle: currentWorkCycle });
     }
-    // Exception-based visits MUST ALWAYS remain Requires Review and require explicit approval
-    // (`exceptionReviewStatus: 'pending'`) before satisfying enforcement.
     const visitId = await ctx.db.insert("fieldVisits", {
       issueId: args.issueId,
       fieldOfficerId: officer._id,
@@ -2042,7 +1654,7 @@ export const requestLocationException = mutation({
       visitPurpose: normalizedPurpose.visitPurpose,
       customPurpose: normalizedPurpose.customPurpose,
       checkInNotes: normalizedPurpose.checkInNotes,
-      purposeHistory: normalizedPurpose.visitPurpose ? [] : undefined,
+      purposeHistory: normalizedPurpose.visitPurpose ? [] : void 0,
       workCycle: currentWorkCycle,
       status: "active",
       verificationStatus: "requires_review",
@@ -2050,30 +1662,29 @@ export const requestLocationException = mutation({
       checkInExceptionReview: {
         status: "pending",
         reason: finalExceptionReason,
-        requestedAt: now,
+        requestedAt: now
       },
       exceptionReason: finalExceptionReason,
       isExceptionVisit: true,
-      isMockedCheckIn: args.isMocked === true ? true : undefined,
+      isMockedCheckIn: args.isMocked === true ? true : void 0,
       createdAt: now,
-      updatedAt: now,
+      updatedAt: now
     });
     const officerName = user.fullName || officer.fullName || "Field Officer";
-    const purposeLine = normalizedPurpose.visitPurpose
-      ? `\nPurpose: ${getVisitPurposeLabel(normalizedPurpose.visitPurpose, normalizedPurpose.customPurpose)}`
-      : "";
-    const notesLine = normalizedPurpose.checkInNotes
-      ? `\nNotes: ${normalizedPurpose.checkInNotes}`
-      : "";
+    const purposeLine = normalizedPurpose.visitPurpose ? `
+Purpose: ${getVisitPurposeLabel(normalizedPurpose.visitPurpose, normalizedPurpose.customPurpose)}` : "";
+    const notesLine = normalizedPurpose.checkInNotes ? `
+Notes: ${normalizedPurpose.checkInNotes}` : "";
     await ctx.db.insert("issueUpdates", {
       issueId: args.issueId,
       status: issue.status,
-      comment: `Field Officer ${officerName} requested a site location exception (Pending Approval).${purposeLine}\nReason: ${finalExceptionReason}${notesLine}`,
+      comment: `Field Officer ${officerName} requested a site location exception (Pending Approval).${purposeLine}
+Reason: ${finalExceptionReason}${notesLine}`,
       updatedBy: officer.userId,
       role: "field_officer",
       attachments: [],
       scope: "officer",
-      createdAt: now,
+      createdAt: now
     });
     if (issue.assignedUnitOfficer) {
       await ctx.db.insert("notifications", {
@@ -2083,7 +1694,7 @@ export const requestLocationException = mutation({
         message: `Field Officer ${officerName} requested a location exception on "${issue.title}": ${finalExceptionReason}`,
         type: "site_visit_exception",
         read: false,
-        createdAt: now,
+        createdAt: now
       });
     }
     await auditIssueActionMobile(ctx, {
@@ -2099,10 +1710,10 @@ export const requestLocationException = mutation({
         workCycle: currentWorkCycle,
         checkInDistance,
         visitPurpose: normalizedPurpose.visitPurpose ?? null,
-        customPurpose: normalizedPurpose.customPurpose ?? null,
+        customPurpose: normalizedPurpose.customPurpose ?? null
       },
       reason: finalExceptionReason,
-      description: `Location exception visit logged on issue ${issue.issueCode}: ${finalExceptionReason}`,
+      description: `Location exception visit logged on issue ${issue.issueCode}: ${finalExceptionReason}`
     });
     const createdVisit = await ctx.db.get(visitId);
     return {
@@ -2110,19 +1721,17 @@ export const requestLocationException = mutation({
       visit: createdVisit,
       distanceMeters: checkInDistance,
       verificationStatus: "requires_review",
-      exceptionReviewStatus: "pending",
+      exceptionReviewStatus: "pending"
     };
-  },
+  }
 });
-export const reviewVisitException = mutation({
+const reviewVisitException = mutation({
   args: {
     userId: v.id("users"),
     visitId: v.id("fieldVisits"),
     decision: v.union(v.literal("approved"), v.literal("rejected")),
-    targetEvent: v.optional(
-      v.union(v.literal("check_in"), v.literal("check_out")),
-    ),
-    notes: v.optional(v.string()),
+    targetEvent: v.optional(v.union(v.literal("check_in"), v.literal("check_out"))),
+    notes: v.optional(v.string())
   },
   handler: async (ctx, args) => {
     const visit = await ctx.db.get(args.visitId);
@@ -2130,15 +1739,11 @@ export const reviewVisitException = mutation({
       throw new ConvexError("Site visit record not found.");
     }
     if (visit.status === "cancelled") {
-      throw new ConvexError(
-        "Cancelled site visits cannot be exception-reviewed.",
-      );
+      throw new ConvexError("Cancelled site visits cannot be exception-reviewed.");
     }
     const effective = resolveEffectiveVisitVerification(visit);
     if (!effective.requiresExceptionReview) {
-      throw new ConvexError(
-        "This site visit does not require location exception review.",
-      );
+      throw new ConvexError("This site visit does not require location exception review.");
     }
     const issue = await ctx.db.get(visit.issueId);
     if (!issue) {
@@ -2149,71 +1754,50 @@ export const reviewVisitException = mutation({
     if (user.role === "unit_officer") {
       const { officer } = await resolveApprovedUnitOfficer(ctx, args.userId);
       if (!isUnitOfficerInJurisdiction(officer, issue)) {
-        throw new ConvexError(
-          "Unauthorized: issue is outside your assigned jurisdiction.",
-        );
+        throw new ConvexError("Unauthorized: issue is outside your assigned jurisdiction.");
       }
       reviewerRole = "unit_officer";
     } else if (user.role === "city_admin") {
-      const cityAdmin = await ctx.db
-        .query("cityAdmins")
-        .withIndex("by_user", (q) => q.eq("userId", user._id))
-        .unique();
-      const sameCity =
-        cityAdmin &&
-        typeof cityAdmin.city === "string" &&
-        typeof issue.city === "string" &&
-        cityAdmin.city.trim().toLowerCase() === issue.city.trim().toLowerCase();
+      const cityAdmin = await ctx.db.query("cityAdmins").withIndex("by_user", (q) => q.eq("userId", user._id)).unique();
+      const sameCity = cityAdmin && typeof cityAdmin.city === "string" && typeof issue.city === "string" && cityAdmin.city.trim().toLowerCase() === issue.city.trim().toLowerCase();
       if (!sameCity) {
-        throw new ConvexError(
-          "Unauthorized: issue is outside your assigned city.",
-        );
+        throw new ConvexError("Unauthorized: issue is outside your assigned city.");
       }
       reviewerRole = "city_admin";
     } else if (user.role === "admin") {
       reviewerRole = "admin";
     } else {
       throw new ConvexError(
-        "Unauthorized: only Unit Officers or administrators may review exceptions.",
+        "Unauthorized: only Unit Officers or administrators may review exceptions."
       );
     }
     const cleanNotes = (args.notes ?? "").trim();
-    if (
-      args.decision === "rejected" &&
-      cleanNotes.length <
-        SITE_VISIT_POLICY.MIN_EXCEPTION_REJECTION_REASON_LENGTH
-    ) {
+    if (args.decision === "rejected" && cleanNotes.length < SITE_VISIT_POLICY.MIN_EXCEPTION_REJECTION_REASON_LENGTH) {
       throw new ConvexError(
-        `Please enter a clear rejection reason (at least ${SITE_VISIT_POLICY.MIN_EXCEPTION_REJECTION_REASON_LENGTH} characters).`,
+        `Please enter a clear rejection reason (at least ${SITE_VISIT_POLICY.MIN_EXCEPTION_REJECTION_REASON_LENGTH} characters).`
       );
     }
-    if (
-      cleanNotes.length > SITE_VISIT_POLICY.MAX_EXCEPTION_REVIEW_NOTES_LENGTH
-    ) {
+    if (cleanNotes.length > SITE_VISIT_POLICY.MAX_EXCEPTION_REVIEW_NOTES_LENGTH) {
       throw new ConvexError(
-        `Review notes must be ${SITE_VISIT_POLICY.MAX_EXCEPTION_REVIEW_NOTES_LENGTH} characters or less.`,
+        `Review notes must be ${SITE_VISIT_POLICY.MAX_EXCEPTION_REVIEW_NOTES_LENGTH} characters or less.`
       );
     }
-    // Identify the exact verification event being reviewed (arrival vs departure).
     let targetPhase;
     if (args.targetEvent) {
       if (args.targetEvent === "check_in" && !effective.hasCheckInException) {
         throw new ConvexError(
-          "This site visit does not have a check-in location exception to review.",
+          "This site visit does not have a check-in location exception to review."
         );
       }
       if (args.targetEvent === "check_out" && !effective.hasCheckOutException) {
         throw new ConvexError(
-          "This site visit does not have a check-out location exception to review.",
+          "This site visit does not have a check-out location exception to review."
         );
       }
       targetPhase = args.targetEvent;
-    } else if (
-      effective.checkInStatus === "pending" &&
-      effective.checkOutStatus === "pending"
-    ) {
+    } else if (effective.checkInStatus === "pending" && effective.checkOutStatus === "pending") {
       throw new ConvexError(
-        'Both check-in and check-out location exceptions are pending review. Specify targetEvent ("check_in" or "check_out").',
+        'Both check-in and check-out location exceptions are pending review. Specify targetEvent ("check_in" or "check_out").'
       );
     } else if (effective.checkInStatus === "pending") {
       targetPhase = "check_in";
@@ -2227,193 +1811,149 @@ export const reviewVisitException = mutation({
       targetPhase = effective.hasCheckOutException ? "check_out" : "check_in";
     } else {
       throw new ConvexError(
-        "All location exceptions for this site visit have already been approved.",
+        "All location exceptions for this site visit have already been approved."
       );
     }
-    const currentPhaseStatus =
-      targetPhase === "check_in"
-        ? effective.checkInStatus
-        : effective.checkOutStatus;
+    const currentPhaseStatus = targetPhase === "check_in" ? effective.checkInStatus : effective.checkOutStatus;
     if (currentPhaseStatus === "approved") {
       const eventLabel = targetPhase === "check_in" ? "check-in" : "check-out";
       if (args.decision === "approved") {
-        throw new ConvexError(
-          `The ${eventLabel} location exception has already been approved.`,
-        );
+        throw new ConvexError(`The ${eventLabel} location exception has already been approved.`);
       }
       throw new ConvexError(
-        `An already approved ${eventLabel} location exception cannot be overwritten.`,
+        `An already approved ${eventLabel} location exception cannot be overwritten.`
       );
     }
     const now = Date.now();
-    const existingHistory = Array.isArray(visit.exceptionReviewHistory)
-      ? visit.exceptionReviewHistory
-      : [];
+    const existingHistory = Array.isArray(visit.exceptionReviewHistory) ? visit.exceptionReviewHistory : [];
     const historyEntry = {
       decision: args.decision,
       reviewedBy: user._id,
       reviewerRole,
       reviewedAt: now,
-      notes: cleanNotes || undefined,
-      phase: targetPhase,
+      notes: cleanNotes || void 0,
+      phase: targetPhase
     };
-    const existingCheckInReview =
-      visit.checkInExceptionReview ??
-      (effective.hasCheckInException
-        ? {
-            status: effective.checkInStatus ?? "pending",
-            reason: effective.checkInReason ?? undefined,
-            requestedAt: visit.checkInTime,
-          }
-        : undefined);
-    const existingCheckOutReview =
-      visit.checkOutExceptionReview ??
-      (effective.hasCheckOutException
-        ? {
-            status: effective.checkOutStatus ?? "pending",
-            reason: effective.checkOutReason ?? undefined,
-            requestedAt: visit.checkOutTime ?? now,
-          }
-        : undefined);
-    const nextCheckInReview =
-      targetPhase === "check_in"
-        ? {
-            status: args.decision,
-            reason:
-              existingCheckInReview?.reason ??
-              effective.checkInReason ??
-              undefined,
-            requestedAt:
-              existingCheckInReview?.requestedAt ?? visit.checkInTime,
-            reviewedBy: user._id,
-            reviewerRole,
-            reviewedAt: now,
-            reviewNotes: cleanNotes || undefined,
-          }
-        : existingCheckInReview;
-    const nextCheckOutReview =
-      targetPhase === "check_out"
-        ? {
-            status: args.decision,
-            reason:
-              existingCheckOutReview?.reason ??
-              effective.checkOutReason ??
-              undefined,
-            requestedAt:
-              existingCheckOutReview?.requestedAt ?? visit.checkOutTime ?? now,
-            reviewedBy: user._id,
-            reviewerRole,
-            reviewedAt: now,
-            reviewNotes: cleanNotes || undefined,
-          }
-        : existingCheckOutReview;
+    const existingCheckInReview = visit.checkInExceptionReview ?? (effective.hasCheckInException ? {
+      status: effective.checkInStatus ?? "pending",
+      reason: effective.checkInReason ?? void 0,
+      requestedAt: visit.checkInTime
+    } : void 0);
+    const existingCheckOutReview = visit.checkOutExceptionReview ?? (effective.hasCheckOutException ? {
+      status: effective.checkOutStatus ?? "pending",
+      reason: effective.checkOutReason ?? void 0,
+      requestedAt: visit.checkOutTime ?? now
+    } : void 0);
+    const nextCheckInReview = targetPhase === "check_in" ? {
+      status: args.decision,
+      reason: existingCheckInReview?.reason ?? effective.checkInReason ?? void 0,
+      requestedAt: existingCheckInReview?.requestedAt ?? visit.checkInTime,
+      reviewedBy: user._id,
+      reviewerRole,
+      reviewedAt: now,
+      reviewNotes: cleanNotes || void 0
+    } : existingCheckInReview;
+    const nextCheckOutReview = targetPhase === "check_out" ? {
+      status: args.decision,
+      reason: existingCheckOutReview?.reason ?? effective.checkOutReason ?? void 0,
+      requestedAt: existingCheckOutReview?.requestedAt ?? visit.checkOutTime ?? now,
+      reviewedBy: user._id,
+      reviewerRole,
+      reviewedAt: now,
+      reviewNotes: cleanNotes || void 0
+    } : existingCheckOutReview;
     const nextEffective = resolveEffectiveVisitVerification({
       ...visit,
       checkInExceptionReview: nextCheckInReview,
       checkOutExceptionReview: nextCheckOutReview,
-      exceptionReviewHistory: [...existingHistory, historyEntry],
+      exceptionReviewHistory: [...existingHistory, historyEntry]
     });
-    const nextAggregateStatus =
-      nextEffective.aggregateReviewStatus ?? args.decision;
-    // IMPORTANT: Approving an exception NEVER changes `verificationStatus` to `'verified'`.
-    // The underlying GPS reading stays `requires_review` for permanent truthfulness.
+    const nextAggregateStatus = nextEffective.aggregateReviewStatus ?? args.decision;
     const patchPayload = {
       exceptionReviewStatus: nextAggregateStatus,
       exceptionReviewedBy: user._id,
       exceptionReviewedAt: now,
-      exceptionReviewNotes: cleanNotes || undefined,
+      exceptionReviewNotes: cleanNotes || void 0,
       exceptionReviewHistory: [...existingHistory, historyEntry],
-      updatedAt: now,
+      updatedAt: now
     };
-    if (nextCheckInReview !== undefined) {
+    if (nextCheckInReview !== void 0) {
       patchPayload.checkInExceptionReview = nextCheckInReview;
     }
-    if (nextCheckOutReview !== undefined) {
+    if (nextCheckOutReview !== void 0) {
       patchPayload.checkOutExceptionReview = nextCheckOutReview;
     }
     await ctx.db.patch(visit._id, patchPayload);
     const reviewerName = user.fullName || "Reviewer";
     const decisionText = args.decision === "approved" ? "Approved" : "Rejected";
-    const eventTitle =
-      targetPhase === "check_in" ? "Check-In Exception" : "Check-Out Exception";
+    const eventTitle = targetPhase === "check_in" ? "Check-In Exception" : "Check-Out Exception";
     await ctx.db.insert("issueUpdates", {
       issueId: issue._id,
       status: issue.status,
-      comment: `${eventTitle} ${decisionText.toLowerCase()} by ${reviewerName}.${cleanNotes ? `\nReview Note: ${cleanNotes}` : ""}`,
+      comment: `${eventTitle} ${decisionText.toLowerCase()} by ${reviewerName}.${cleanNotes ? `
+Review Note: ${cleanNotes}` : ""}`,
       updatedBy: user._id,
       role: reviewerRole,
       attachments: [],
       scope: "officer",
-      createdAt: now,
+      createdAt: now
     });
     if (visit.fieldOfficerUserId) {
       await ctx.db.insert("notifications", {
         userId: visit.fieldOfficerUserId,
         issueId: issue._id,
         title: `${eventTitle} ${decisionText} (${issue.issueCode})`,
-        message:
-          args.decision === "approved"
-            ? `Your ${targetPhase === "check_in" ? "check-in" : "check-out"} location exception on "${issue.title}" was approved by ${reviewerName}.`
-            : `Your ${targetPhase === "check_in" ? "check-in" : "check-out"} location exception on "${issue.title}" was rejected by ${reviewerName}: ${cleanNotes}`,
+        message: args.decision === "approved" ? `Your ${targetPhase === "check_in" ? "check-in" : "check-out"} location exception on "${issue.title}" was approved by ${reviewerName}.` : `Your ${targetPhase === "check_in" ? "check-in" : "check-out"} location exception on "${issue.title}" was rejected by ${reviewerName}: ${cleanNotes}`,
         type: "site_visit_exception_review",
         read: false,
-        createdAt: now,
+        createdAt: now
       });
     }
     await auditIssueActionMobile(ctx, {
       issue,
       performedByUserId: user._id,
       performerRole: reviewerRole,
-      action:
-        args.decision === "approved"
-          ? "site_visit_exception_approved"
-          : "site_visit_exception_rejected",
+      action: args.decision === "approved" ? "site_visit_exception_approved" : "site_visit_exception_rejected",
       actionCategory: "verification",
       oldValue: {
         visitId: String(visit._id),
         exceptionReviewStatus: effective.aggregateReviewStatus ?? "pending",
         phaseStatus: currentPhaseStatus ?? "pending",
-        verificationStatus: visit.verificationStatus,
+        verificationStatus: visit.verificationStatus
       },
       newValue: {
         visitId: String(visit._id),
         exceptionReviewStatus: nextAggregateStatus,
         phaseStatus: args.decision,
         verificationStatus: visit.verificationStatus,
-        phase: targetPhase,
+        phase: targetPhase
       },
-      reason: cleanNotes || undefined,
-      description: `${eventTitle} on issue ${issue.issueCode} ${decisionText.toLowerCase()} by ${reviewerName}.`,
+      reason: cleanNotes || void 0,
+      description: `${eventTitle} on issue ${issue.issueCode} ${decisionText.toLowerCase()} by ${reviewerName}.`
     });
     const updatedVisit = await ctx.db.get(visit._id);
     const getUserName = createReviewerNameResolver(ctx);
-    const verificationMeta = updatedVisit
-      ? await enrichVisitVerificationFields(updatedVisit, getUserName)
-      : {};
+    const verificationMeta = updatedVisit ? await enrichVisitVerificationFields(updatedVisit, getUserName) : {};
     return {
       visitId: visit._id,
       visit: updatedVisit ? { ...updatedVisit, ...verificationMeta } : null,
       exceptionReviewStatus: nextAggregateStatus,
       reviewedPhase: targetPhase,
       phaseReviewStatus: args.decision,
-      reviewedAt: now,
+      reviewedAt: now
     };
-  },
+  }
 });
-export const cancelActiveVisit = mutation({
+const cancelActiveVisit = mutation({
   args: {
     userId: v.id("users"),
     visitId: v.id("fieldVisits"),
-    reason: v.string(),
+    reason: v.string()
   },
   handler: async (ctx, args) => {
-    const cleanReason = args.reason
-      .trim()
-      .slice(0, SITE_VISIT_POLICY.MAX_EXCEPTION_TEXT_LENGTH);
+    const cleanReason = args.reason.trim().slice(0, SITE_VISIT_POLICY.MAX_EXCEPTION_TEXT_LENGTH);
     if (cleanReason.length < SITE_VISIT_POLICY.MIN_CANCELLATION_REASON_LENGTH) {
-      throw new ConvexError(
-        "Please provide a clear cancellation reason (at least 5 characters).",
-      );
+      throw new ConvexError("Please provide a clear cancellation reason (at least 5 characters).");
     }
     const visit = await ctx.db.get(args.visitId);
     if (!visit) {
@@ -2431,37 +1971,20 @@ export const cancelActiveVisit = mutation({
     if (user.role === "field_officer") {
       const { officer } = await resolveApprovedFieldOfficer(ctx, args.userId);
       if (visit.fieldOfficerId !== officer._id) {
-        throw new ConvexError(
-          "Unauthorized: you cannot cancel another officer’s site visit.",
-        );
+        throw new ConvexError("Unauthorized: you cannot cancel another officer\u2019s site visit.");
       }
       actorRole = "field_officer";
     } else if (user.role === "unit_officer") {
       const { officer } = await resolveApprovedUnitOfficer(ctx, args.userId);
       if (!isUnitOfficerInJurisdiction(officer, issue)) {
-        throw new ConvexError(
-          "Unauthorized: issue is outside your jurisdiction.",
-        );
+        throw new ConvexError("Unauthorized: issue is outside your jurisdiction.");
       }
       actorRole = "unit_officer";
     } else if (user.role === "city_admin" || user.role === "admin") {
       if (user.role === "city_admin") {
-        const cityAdmin = await ctx.db
-          .query("cityAdmins")
-          .withIndex("by_user", (q) => q.eq("userId", user._id))
-          .unique();
-        if (
-          !cityAdmin ||
-          String(cityAdmin.city ?? "")
-            .trim()
-            .toLowerCase() !==
-            String(issue.city ?? "")
-              .trim()
-              .toLowerCase()
-        ) {
-          throw new ConvexError(
-            "Unauthorized: issue is outside your assigned city.",
-          );
+        const cityAdmin = await ctx.db.query("cityAdmins").withIndex("by_user", (q) => q.eq("userId", user._id)).unique();
+        if (!cityAdmin || String(cityAdmin.city ?? "").trim().toLowerCase() !== String(issue.city ?? "").trim().toLowerCase()) {
+          throw new ConvexError("Unauthorized: issue is outside your assigned city.");
         }
       }
       actorRole = user.role;
@@ -2469,27 +1992,26 @@ export const cancelActiveVisit = mutation({
       throw new ConvexError("Unauthorized: you cannot cancel site visits.");
     }
     const now = Date.now();
-    // Preserve initialVisitPurpose, visitPurpose, customPurpose, and purposeHistory without setting an outcome.
     await ctx.db.patch(visit._id, {
       status: "cancelled",
       cancellationReason: cleanReason,
       cancelledByUserId: user._id,
       cancelledByRole: actorRole,
-      updatedAt: now,
+      updatedAt: now
     });
     const actorName = user.fullName || "Officer";
-    const purposeNote = visit.visitPurpose
-      ? `\nPurpose at cancellation: ${getVisitPurposeLabel(visit.visitPurpose, visit.customPurpose)}`
-      : "";
+    const purposeNote = visit.visitPurpose ? `
+Purpose at cancellation: ${getVisitPurposeLabel(visit.visitPurpose, visit.customPurpose)}` : "";
     await ctx.db.insert("issueUpdates", {
       issueId: issue._id,
       status: issue.status,
-      comment: `Active site visit cancelled by ${actorName}.${purposeNote}\nReason: ${cleanReason}`,
+      comment: `Active site visit cancelled by ${actorName}.${purposeNote}
+Reason: ${cleanReason}`,
       updatedBy: user._id,
       role: actorRole === "system" ? "admin" : actorRole,
       attachments: [],
       scope: "officer",
-      createdAt: now,
+      createdAt: now
     });
     await auditIssueActionMobile(ctx, {
       issue,
@@ -2500,26 +2022,50 @@ export const cancelActiveVisit = mutation({
       oldValue: {
         visitId: String(visit._id),
         status: visit.status,
-        visitPurpose: visit.visitPurpose ?? null,
+        visitPurpose: visit.visitPurpose ?? null
       },
       newValue: {
         visitId: String(visit._id),
-        status: "cancelled",
+        status: "cancelled"
       },
       reason: cleanReason,
-      description: `Site visit cancelled on issue ${issue.issueCode} by ${actorName}.`,
+      description: `Site visit cancelled on issue ${issue.issueCode} by ${actorName}.`
     });
     const updatedVisit = await ctx.db.get(visit._id);
     return {
       visitId: visit._id,
-      visit: updatedVisit,
+      visit: updatedVisit
     };
-  },
+  }
 });
-export const getIssueVisitCompliance = query({
+async function resolveIssueChecklistComplianceForVisits(ctx, issue, visitOutcome) {
+  const workCycle = resolveIssueWorkCycle(issue);
+  const cycleChecklists = await ctx.db.query("issueChecklists").withIndex("by_issue_cycle", (q) => q.eq("issueId", issue._id).eq("workCycle", workCycle)).collect();
+  const nonSuperseded = cycleChecklists.filter((c) => c.status !== "superseded").sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  const checklist = nonSuperseded.find((c) => c.status !== "draft") ?? nonSuperseded[0] ?? null;
+  return evaluateChecklistCompliance({
+    issue: {
+      status: issue.status,
+      workCycle,
+      assignedFieldOfficer: issue.assignedFieldOfficer ? String(issue.assignedFieldOfficer) : null,
+      workChecklistPolicyApplied: issue.workChecklistPolicyApplied ?? false,
+      beforePhotos: Array.isArray(issue.beforePhotos) ? issue.beforePhotos.map(String) : [],
+      afterPhotos: Array.isArray(issue.afterPhotos) ? issue.afterPhotos.map(String) : []
+    },
+    checklist: checklist ? {
+      _id: String(checklist._id),
+      status: checklist.status,
+      workCycle: checklist.workCycle,
+      items: checklist.items ?? []
+    } : null,
+    context: "checkout",
+    visitOutcome
+  });
+}
+const getIssueVisitCompliance = query({
   args: {
     userId: v.id("users"),
-    issueId: v.id("issues"),
+    issueId: v.id("issues")
   },
   handler: async (ctx, args) => {
     const issue = await ctx.db.get(args.issueId);
@@ -2527,45 +2073,37 @@ export const getIssueVisitCompliance = query({
       throw new ConvexError("Issue not found.");
     }
     const viewer = await resolveIssueVisitViewer(ctx, args.userId, issue);
+    const checklistCompliance = await resolveIssueChecklistComplianceForVisits(ctx, issue, null);
     const compliance = await evaluateIssueVisitCompliance(ctx, {
       issue,
-      officerUserId:
-        viewer.role === "field_officer"
-          ? viewer.user._id
-          : (issue.assignedFieldOfficer ?? undefined),
-      officerProfileId: viewer.fieldOfficer?._id,
+      officerUserId: viewer.role === "field_officer" ? viewer.user._id : issue.assignedFieldOfficer ?? void 0,
+      officerProfileId: viewer.fieldOfficer?._id
     });
-    const workSummaryVisit =
-      compliance.qualifyingCompletedVisit ??
-      compliance.latestCompletedWorkVisit;
+    const workSummaryVisit = compliance.qualifyingCompletedVisit ?? compliance.latestCompletedWorkVisit;
     const latestCycleVisit = compliance.latestRelevantVisit;
-    const activeEffective = compliance.activeVisit
-      ? resolveEffectiveVisitVerification(compliance.activeVisit)
-      : null;
+    const activeEffective = compliance.activeVisit ? resolveEffectiveVisitVerification(compliance.activeVisit) : null;
     let cycleLocationVerificationLabel = "Not Recorded";
     if (workSummaryVisit) {
-      cycleLocationVerificationLabel =
-        getVisitLocationVerificationBadgeLabel(workSummaryVisit);
+      cycleLocationVerificationLabel = getVisitLocationVerificationBadgeLabel(workSummaryVisit);
     } else if (compliance.activeVisit) {
       cycleLocationVerificationLabel = getVisitLocationVerificationBadgeLabel(
-        compliance.activeVisit,
+        compliance.activeVisit
       );
     } else if (latestCycleVisit) {
-      cycleLocationVerificationLabel =
-        getVisitLocationVerificationBadgeLabel(latestCycleVisit);
+      cycleLocationVerificationLabel = getVisitLocationVerificationBadgeLabel(latestCycleVisit);
     }
     return {
       issueId: args.issueId,
       workCycle: compliance.workCycle,
       policy: {
         enforceCheckInForWork: compliance.enforceCheckInForWork,
-        enforceCheckInForEvidenceUpload:
-          compliance.enforceCheckInForEvidenceUpload,
-        enforceCheckOutForSubmission: compliance.enforceCheckOutForSubmission,
+        enforceCheckInForEvidenceUpload: compliance.enforceCheckInForEvidenceUpload,
+        enforceCheckOutForSubmission: compliance.enforceCheckOutForSubmission
       },
-      canStartWork: compliance.canStartWork,
-      canUploadEvidence: compliance.canUploadEvidence,
-      canSubmitResolution: compliance.canSubmitResolution,
+      canStartWork: compliance.canStartWork && checklistCompliance.canStartWork,
+      canUploadEvidence: compliance.canUploadEvidence && checklistCompliance.canUploadEvidence,
+      canSubmitResolution: compliance.canSubmitResolution && checklistCompliance.canSubmitResolution,
+      checklistCompliance,
       requiresCheckIn: compliance.requiresCheckIn,
       requiresCheckOut: compliance.requiresCheckOut,
       requiresPurposeChange: compliance.requiresPurposeChange,
@@ -2579,21 +2117,17 @@ export const getIssueVisitCompliance = query({
         activeVisitId: compliance.activeVisit?._id ?? null,
         activeVisitPurpose: compliance.activeVisit?.visitPurpose ?? null,
         activeVisitCustomPurpose: compliance.activeVisit?.customPurpose ?? null,
-        activeVisitIsException:
-          activeEffective?.requiresExceptionReview ?? false,
-        activeVisitExceptionReviewStatus:
-          activeEffective?.aggregateReviewStatus ?? null,
+        activeVisitIsException: activeEffective?.requiresExceptionReview ?? false,
+        activeVisitExceptionReviewStatus: activeEffective?.aggregateReviewStatus ?? null,
         activeVisitLocationLabel: activeEffective?.badgeLabel ?? null,
         preliminaryVisitCount: compliance.preliminaryVisitCount,
         eligibleWorkVisitCount: compliance.eligibleWorkVisitCount,
         hasEligibleWorkVisit: compliance.hasEligibleWorkVisit,
         hasEligibleWorkVisitRecorded: compliance.hasEligibleWorkVisitRecorded,
-        hasEligibleWorkVisitCheckedOut:
-          compliance.hasEligibleWorkVisitCheckedOut,
+        hasEligibleWorkVisitCheckedOut: compliance.hasEligibleWorkVisitCheckedOut,
         hasCompletedWorkVisit: compliance.hasCompletedWorkVisit,
         hasWorkCompletedOutcome: compliance.hasWorkCompletedOutcome,
-        isLocationVerificationSatisfied:
-          compliance.isLocationVerificationSatisfied,
+        isLocationVerificationSatisfied: compliance.isLocationVerificationSatisfied,
         hasPendingExceptionReview: compliance.hasPendingExceptionReview,
         hasRejectedExceptionReview: compliance.hasRejectedExceptionReview,
         operationalStatus: compliance.operationalStatus,
@@ -2611,69 +2145,53 @@ export const getIssueVisitCompliance = query({
         latestVisitCheckInTime: latestCycleVisit?.checkInTime ?? null,
         latestVisitCheckOutTime: latestCycleVisit?.checkOutTime ?? null,
         locationVerificationLabel: cycleLocationVerificationLabel,
-        exceptionReviewStatus:
-          (workSummaryVisit ?? latestCycleVisit)
-            ? resolveEffectiveVisitVerification(
-                workSummaryVisit ?? latestCycleVisit,
-              ).aggregateReviewStatus
-            : null,
+        exceptionReviewStatus: workSummaryVisit ?? latestCycleVisit ? resolveEffectiveVisitVerification(workSummaryVisit ?? latestCycleVisit).aggregateReviewStatus : null,
         relevantVisitCount: compliance.relevantVisitCount,
         completedCycleVisitCount: compliance.completedCycleVisitCount,
         cycleWorkDurationMs: compliance.cycleWorkDurationMs,
         totalCycleDurationMs: compliance.totalCycleDurationMs,
-        conflictingActiveVisit: compliance.conflictingActiveVisit
-          ? {
-              _id: compliance.conflictingActiveVisit._id,
-              issueId: compliance.conflictingActiveVisit.issueId,
-              issueSummary: compliance.conflictingIssueSummary,
-            }
-          : null,
-      },
+        conflictingActiveVisit: compliance.conflictingActiveVisit ? {
+          _id: compliance.conflictingActiveVisit._id,
+          issueId: compliance.conflictingActiveVisit.issueId,
+          issueSummary: compliance.conflictingIssueSummary
+        } : null
+      }
     };
-  },
+  }
 });
-export const getActiveVisit = query({
+const getActiveVisit = query({
   args: {
-    userId: v.id("users"),
+    userId: v.id("users")
   },
   handler: async (ctx, args) => {
     const { officer } = await resolveApprovedFieldOfficer(ctx, args.userId);
-    const activeVisit = await ctx.db
-      .query("fieldVisits")
-      .withIndex("by_officer_status", (q) =>
-        q.eq("fieldOfficerId", officer._id).eq("status", "active"),
-      )
-      .first();
+    const activeVisit = await ctx.db.query("fieldVisits").withIndex(
+      "by_officer_status",
+      (q) => q.eq("fieldOfficerId", officer._id).eq("status", "active")
+    ).first();
     if (!activeVisit) return null;
     const issue = await ctx.db.get(activeVisit.issueId);
     const getUserName = createReviewerNameResolver(ctx);
-    const verificationMeta = await enrichVisitVerificationFields(
-      activeVisit,
-      getUserName,
-    );
+    const verificationMeta = await enrichVisitVerificationFields(activeVisit, getUserName);
     return {
       ...activeVisit,
-      purposeHistory: Array.isArray(activeVisit.purposeHistory)
-        ? activeVisit.purposeHistory
-        : [],
+      purposeHistory: Array.isArray(activeVisit.purposeHistory) ? activeVisit.purposeHistory : [],
       isLegacyVisit: isLegacySiteVisit(activeVisit),
       ...verificationMeta,
-      issueSummary: issue
-        ? {
-            _id: issue._id,
-            issueCode: issue.issueCode,
-            title: issue.title,
-            status: issue.status,
-            address: issue.address,
-          }
-        : null,
+      issueSummary: issue ? {
+        _id: issue._id,
+        issueCode: issue.issueCode,
+        title: issue.title,
+        status: issue.status,
+        address: issue.address
+      } : null
     };
-  },
+  }
 });
-export const getActiveVisitForIssue = query({
+const getActiveVisitForIssue = query({
   args: {
     userId: v.id("users"),
-    issueId: v.id("issues"),
+    issueId: v.id("issues")
   },
   handler: async (ctx, args) => {
     const { officer } = await resolveApprovedFieldOfficer(ctx, args.userId);
@@ -2681,34 +2199,26 @@ export const getActiveVisitForIssue = query({
     if (!issue || issue.assignedFieldOfficer !== officer.userId) {
       return null;
     }
-    const activeVisits = await ctx.db
-      .query("fieldVisits")
-      .withIndex("by_issue_status", (q) =>
-        q.eq("issueId", args.issueId).eq("status", "active"),
-      )
-      .collect();
-    const officerVisit =
-      activeVisits.find((v) => v.fieldOfficerId === officer._id) ?? null;
+    const activeVisits = await ctx.db.query("fieldVisits").withIndex(
+      "by_issue_status",
+      (q) => q.eq("issueId", args.issueId).eq("status", "active")
+    ).collect();
+    const officerVisit = activeVisits.find((v2) => v2.fieldOfficerId === officer._id) ?? null;
     if (!officerVisit) return null;
     const getUserName = createReviewerNameResolver(ctx);
-    const verificationMeta = await enrichVisitVerificationFields(
-      officerVisit,
-      getUserName,
-    );
+    const verificationMeta = await enrichVisitVerificationFields(officerVisit, getUserName);
     return {
       ...officerVisit,
-      purposeHistory: Array.isArray(officerVisit.purposeHistory)
-        ? officerVisit.purposeHistory
-        : [],
+      purposeHistory: Array.isArray(officerVisit.purposeHistory) ? officerVisit.purposeHistory : [],
       isLegacyVisit: isLegacySiteVisit(officerVisit),
-      ...verificationMeta,
+      ...verificationMeta
     };
-  },
+  }
 });
-export const getIssueVisitHistory = query({
+const getIssueVisitHistory = query({
   args: {
     userId: v.id("users"),
-    issueId: v.id("issues"),
+    issueId: v.id("issues")
   },
   handler: async (ctx, args) => {
     const issue = await ctx.db.get(args.issueId);
@@ -2716,65 +2226,47 @@ export const getIssueVisitHistory = query({
       throw new ConvexError("Issue not found.");
     }
     const viewer = await resolveIssueVisitViewer(ctx, args.userId, issue);
-    const allVisits = await ctx.db
-      .query("fieldVisits")
-      .withIndex("by_issue", (q) => q.eq("issueId", args.issueId))
-      .collect();
-    const visibleVisits =
-      viewer.role === "field_officer" && viewer.fieldOfficer
-        ? allVisits.filter((v) => v.fieldOfficerId === viewer.fieldOfficer._id)
-        : allVisits;
-    // Raw GPS coordinates are retained only for authorized officers inside this private query.
+    const allVisits = await ctx.db.query("fieldVisits").withIndex("by_issue", (q) => q.eq("issueId", args.issueId)).collect();
+    const visibleVisits = viewer.role === "field_officer" && viewer.fieldOfficer ? allVisits.filter((v2) => v2.fieldOfficerId === viewer.fieldOfficer._id) : allVisits;
     return buildEnrichedIssueVisits(ctx, visibleVisits, true);
-  },
+  }
 });
-export const getOfficerVisitHistory = query({
+const getOfficerVisitHistory = query({
   args: {
     userId: v.id("users"),
-    limit: v.optional(v.number()),
+    limit: v.optional(v.number())
   },
   handler: async (ctx, args) => {
     const { officer } = await resolveApprovedFieldOfficer(ctx, args.userId);
     const maxItems = Math.min(Math.max(args.limit ?? 50, 1), 100);
-    const visits = await ctx.db
-      .query("fieldVisits")
-      .withIndex("by_officer", (q) => q.eq("fieldOfficerId", officer._id))
-      .order("desc")
-      .take(maxItems);
+    const visits = await ctx.db.query("fieldVisits").withIndex("by_officer", (q) => q.eq("fieldOfficerId", officer._id)).order("desc").take(maxItems);
     const getUserName = createReviewerNameResolver(ctx);
     const enriched = await Promise.all(
       visits.map(async (visit) => {
         const issue = await ctx.db.get(visit.issueId);
-        const verificationMeta = await enrichVisitVerificationFields(
-          visit,
-          getUserName,
-        );
+        const verificationMeta = await enrichVisitVerificationFields(visit, getUserName);
         return {
           ...visit,
-          purposeHistory: Array.isArray(visit.purposeHistory)
-            ? visit.purposeHistory
-            : [],
+          purposeHistory: Array.isArray(visit.purposeHistory) ? visit.purposeHistory : [],
           isLegacyVisit: isLegacySiteVisit(visit),
           ...verificationMeta,
-          issueSummary: issue
-            ? {
-                _id: issue._id,
-                issueCode: issue.issueCode,
-                title: issue.title,
-                status: issue.status,
-                address: issue.address,
-              }
-            : null,
+          issueSummary: issue ? {
+            _id: issue._id,
+            issueCode: issue.issueCode,
+            title: issue.title,
+            status: issue.status,
+            address: issue.address
+          } : null
         };
-      }),
+      })
     );
     return enriched;
-  },
+  }
 });
-export const getIssueVisitSummary = query({
+const getIssueVisitSummary = query({
   args: {
     userId: v.id("users"),
-    issueId: v.id("issues"),
+    issueId: v.id("issues")
   },
   handler: async (ctx, args) => {
     const issue = await ctx.db.get(args.issueId);
@@ -2782,20 +2274,9 @@ export const getIssueVisitSummary = query({
       throw new ConvexError("Issue not found.");
     }
     const viewer = await resolveIssueVisitViewer(ctx, args.userId, issue);
-    const allVisits = await ctx.db
-      .query("fieldVisits")
-      .withIndex("by_issue", (q) => q.eq("issueId", args.issueId))
-      .collect();
-    const visibleVisits =
-      viewer.role === "field_officer" && viewer.fieldOfficer
-        ? allVisits.filter((v) => v.fieldOfficerId === viewer.fieldOfficer._id)
-        : allVisits;
-    // Redact raw officer lat/lng from summary payload; expose distances, times, and statuses only.
-    const enrichedVisits = await buildEnrichedIssueVisits(
-      ctx,
-      visibleVisits,
-      false,
-    );
+    const allVisits = await ctx.db.query("fieldVisits").withIndex("by_issue", (q) => q.eq("issueId", args.issueId)).collect();
+    const visibleVisits = viewer.role === "field_officer" && viewer.fieldOfficer ? allVisits.filter((v2) => v2.fieldOfficerId === viewer.fieldOfficer._id) : allVisits;
+    const enrichedVisits = await buildEnrichedIssueVisits(ctx, visibleVisits, false);
     let completedVisits = 0;
     let activeVisits = 0;
     let cancelledVisits = 0;
@@ -2809,27 +2290,17 @@ export const getIssueVisitSummary = query({
       else if (vRecord.status === "active") activeVisits += 1;
       else if (vRecord.status === "cancelled") cancelledVisits += 1;
       if (vRecord.verificationStatus === "verified") verifiedVisits += 1;
-      else if (vRecord.verificationStatus === "requires_review")
-        requiresReviewVisits += 1;
+      else if (vRecord.verificationStatus === "requires_review") requiresReviewVisits += 1;
       if (vRecord.status !== "cancelled" && vRecord.requiresExceptionReview) {
-        if (vRecord.exceptionReviewStatus === "approved")
-          approvedExceptions += 1;
-        else if (vRecord.exceptionReviewStatus !== "rejected")
-          pendingExceptionReviews += 1;
+        if (vRecord.exceptionReviewStatus === "approved") approvedExceptions += 1;
+        else if (vRecord.exceptionReviewStatus !== "rejected") pendingExceptionReviews += 1;
       }
-      if (
-        typeof vRecord.duration === "number" &&
-        vRecord.status === "completed"
-      ) {
+      if (typeof vRecord.duration === "number" && vRecord.status === "completed") {
         totalDurationMs += vRecord.duration;
       }
     }
-    const latestVisit =
-      enrichedVisits.length > 0
-        ? enrichedVisits[enrichedVisits.length - 1]
-        : null;
-    const activeVisit =
-      enrichedVisits.find((vRecord) => vRecord.status === "active") ?? null;
+    const latestVisit = enrichedVisits.length > 0 ? enrichedVisits[enrichedVisits.length - 1] : null;
+    const activeVisit = enrichedVisits.find((vRecord) => vRecord.status === "active") ?? null;
     return {
       issueId: args.issueId,
       workCycle: resolveIssueWorkCycle(issue),
@@ -2845,7 +2316,28 @@ export const getIssueVisitSummary = query({
       hasActiveVisit: activeVisit !== null,
       activeVisit,
       latestVisit,
-      visits: enrichedVisits,
+      visits: enrichedVisits
     };
-  },
+  }
 });
+export {
+  autoCloseActiveVisitForIssue,
+  cancelActiveVisit,
+  changeVisitPurpose,
+  checkInToIssue,
+  checkOutFromIssue,
+  evaluateIssueVisitCompliance,
+  getActiveVisit,
+  getActiveVisitForIssue,
+  getIssueVisitCompliance,
+  getIssueVisitHistory,
+  getIssueVisitSummary,
+  getOfficerVisitHistory,
+  isUnitOfficerInJurisdiction,
+  requestLocationException,
+  resolveApprovedFieldOfficer,
+  resolveApprovedUnitOfficer,
+  resolveAuthenticatedUser,
+  resolveIssueWorkCycle,
+  reviewVisitException
+};

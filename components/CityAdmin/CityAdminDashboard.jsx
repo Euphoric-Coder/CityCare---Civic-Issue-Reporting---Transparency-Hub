@@ -11,6 +11,7 @@ import CityIssueAnalytics from "../city-admin/CityIssueAnalytics";
 import CityAdminPublicModeration from "../city-admin/public-moderation/CityAdminPublicModeration";
 import CityAdminCitizenRewards from "../city-admin/rewards/CityAdminCitizenRewards";
 import CityAdminDepartments from "../city-admin/departments/CityAdminDepartments";
+import ChecklistTemplatesManager from "../analytics/ChecklistTemplatesManager";
 import {
   LayoutDashboard,
   AlertTriangle,
@@ -46,6 +47,7 @@ import {
   Target,
   Activity,
   Award,
+  ClipboardCheck,
   Timer,
   ArrowRight,
   ChevronRight,
@@ -551,6 +553,12 @@ export default function CityAdminDashboard() {
             label: "Departments & Reports",
             icon: Building2,
             gradient: "from-violet-500 to-indigo-600",
+          },
+          {
+            id: "checklist-templates",
+            label: "Work Checklists",
+            icon: ClipboardCheck,
+            gradient: "from-teal-500 to-emerald-600",
           },
           {
             id: "audit",
@@ -1899,6 +1907,13 @@ export default function CityAdminDashboard() {
                 {activeTab === "departments" && dbUser?._id && (
                   <CityAdminDepartments
                     cityAdminUserId={dbUser._id}
+                    city={cityAdminProfile?.city ?? overviewData?.scope?.city}
+                  />
+                )}
+                {activeTab === "checklist-templates" && dbUser?._id && (
+                  <ChecklistTemplatesManager
+                    userId={dbUser._id}
+                    role="city_admin"
                     city={cityAdminProfile?.city ?? overviewData?.scope?.city}
                   />
                 )}

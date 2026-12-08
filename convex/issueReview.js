@@ -1,99 +1,70 @@
 "use node";
-
 import { GoogleGenAI } from "@google/genai";
 import { v } from "convex/values";
 import { action } from "./_generated/server";
-
+import { validateAndSanitizeAiSuggestedItems } from "./lib/checklistConfig";
 const reviewIssueArgs = {
   mode: v.union(v.literal("scan"), v.literal("suggest")),
-
   suggestionType: v.optional(v.union(v.literal("verify"), v.literal("reject"))),
-
   suggestionSubType: v.optional(v.string()),
-
   unitOfficerDepartment: v.string(),
   title: v.string(),
   description: v.string(),
   category: v.string(),
-
   subcategory: v.optional(v.string()),
   location: v.optional(v.string()),
-
   images: v.optional(v.array(v.string())),
-
   // You can replace v.any() later with a strict duplicate-flags validator.
-  duplicateFlags: v.optional(v.any()),
+  duplicateFlags: v.optional(v.any())
 };
-
-/**
- * Downloads a remotely accessible image and converts it to base64.
- *
- * Important:
- * - Convex must be able to access the image URL.
- * - Local file:// and temporary blob: URLs will not work.
- */
 async function imageUrlToBase64(url) {
   try {
     if (url.startsWith("data:")) {
       const match = url.match(/^data:([^;,]+);base64,(.+)$/);
-
       if (!match) {
         console.warn("Invalid base64 data URL received");
         return null;
       }
-
       return {
         mimeType: match[1] || "image/jpeg",
-        data: match[2],
+        data: match[2]
       };
     }
-
     if (!url.startsWith("https://") && !url.startsWith("http://")) {
       console.warn(`Unsupported image URL protocol: ${url}`);
       return null;
     }
-
     const response = await fetch(url, {
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(15e3)
     });
-
     if (!response.ok) {
       console.warn(`Failed to fetch image: ${url}. Status: ${response.status}`);
       return null;
     }
-
     const contentType = response.headers.get("content-type") ?? "";
-
     if (!contentType.startsWith("image/")) {
       console.warn(`Rejected non-image response from ${url}: ${contentType}`);
       return null;
     }
-
     const arrayBuffer = await response.arrayBuffer();
-
-    // Prevent unexpectedly large Gemini payloads.
     const maxImageSizeBytes = 8 * 1024 * 1024;
-
     if (arrayBuffer.byteLength > maxImageSizeBytes) {
       console.warn(`Image exceeds 8 MB limit: ${url}`);
       return null;
     }
-
     return {
       data: Buffer.from(arrayBuffer).toString("base64"),
-      mimeType: contentType.split(";")[0] || "image/jpeg",
+      mimeType: contentType.split(";")[0] || "image/jpeg"
     };
   } catch (error) {
     console.error(`Unable to process image URL ${url}:`, error);
     return null;
   }
 }
-
 function createDuplicateSummary(duplicateFlags) {
   if (!duplicateFlags?.hasDuplicateFlags) {
     return "";
   }
-
   let summary = `
 [POTENTIAL DUPLICATE DETECTION WARNING]
 
@@ -104,7 +75,6 @@ Duplicate groups: ${duplicateFlags.duplicateGroupCount ?? 0}
 
 Similar issue groups:
 `;
-
   for (const group of duplicateFlags.groups ?? []) {
     summary += `
 - Group ${group.groupId ?? "Unknown"}
@@ -114,19 +84,13 @@ Similar issue groups:
   Current issue ID: ${group.currentIssue?.id ?? "Current issue"}
   Similar issues:
 `;
-
     for (const duplicateIssue of group.duplicateIssues ?? []) {
-      summary += `    * Issue ID: ${
-        duplicateIssue.id ?? "Unknown"
-      }, Title: "${duplicateIssue.title ?? "Untitled"}", Category: "${
-        duplicateIssue.category ?? "Unknown"
-      }", Status: "${duplicateIssue.status ?? "Unknown"}"\n`;
+      summary += `    * Issue ID: ${duplicateIssue.id ?? "Unknown"}, Title: "${duplicateIssue.title ?? "Untitled"}", Category: "${duplicateIssue.category ?? "Unknown"}", Status: "${duplicateIssue.status ?? "Unknown"}"
+`;
     }
   }
-
   return summary;
 }
-
 function createScanPrompt(args) {
   return `
 You are the CityCare AI Issue Reviewer, an assistant that supports municipal Unit Officers.
@@ -219,14 +183,21 @@ Required JSON structure:
   "reason": "Concise explanation based on the supplied report.",
   "actionRecommendation": "Recommended next step for the Unit Officer.",
   "imageAuthentic": true,
-  "imageAuthenticityReason": "Visual consistency assessment and its limitations."
+  "imageAuthenticityReason": "Visual consistency assessment and its limitations.",
+  "suggestedWorkChecklist": [
+    {
+      "title": "Optional concise field task recommendation under 100 chars",
+      "phase": "pre_work",
+      "required": true,
+      "evidenceRequirement": "before_photo",
+      "rationale": "Why helpful for this specific issue"
+    }
+  ]
 }
 `.trim();
 }
-
 function createVerificationPrompt(args) {
   let instructions;
-
   switch (args.suggestionSubType) {
     case "detailed":
       instructions = `
@@ -237,14 +208,12 @@ Do not invent an inspection result that was not supplied.
 Phrase uncertain details as items for the officer to confirm.
 `;
       break;
-
     case "quick":
       instructions = `
 Write a concise verification note containing 10 to 15 words.
 Do not invent an on-site inspection or claim that work has already occurred.
 `;
       break;
-
     default:
       instructions = `
 Write a natural verification note containing approximately 15 to 20 words.
@@ -252,7 +221,6 @@ Do not invent an on-site inspection or unsupported evidence.
 `;
       break;
   }
-
   return `
 You are the CityCare AI Issue Reviewer.
 
@@ -277,7 +245,6 @@ Return only one valid JSON object:
 }
 `.trim();
 }
-
 function getRejectionConfiguration(suggestionSubType) {
   switch (suggestionSubType) {
     case "duplicate":
@@ -287,59 +254,52 @@ function getRejectionConfiguration(suggestionSubType) {
 Explain politely that the report appears to match an existing report.
 Mention an existing ticket only when its identifier appears in the duplicate data.
 Recommend linking or merging the report rather than claiming that it has already been merged.
-`,
+`
       };
-
     case "spam":
       return {
         rejectionType: "Spam / Fake",
         instructions: `
 Explain that the supplied content appears irrelevant, fabricated, abusive, or unrelated to a valid civic issue.
 Avoid accusing the citizen of intentional misconduct unless the evidence clearly supports it.
-`,
+`
       };
-
     case "outside_jurisdiction":
       return {
         rejectionType: "Outside Jurisdiction",
         instructions: `
 Explain that the reported matter appears outside the department's or city's operational jurisdiction.
 Politely recommend contacting the relevant authority without inventing a department name.
-`,
+`
       };
-
     case "insufficient_evidence":
       return {
         rejectionType: "Insufficient Evidence",
         instructions: `
 Explain which information is insufficient and ask for a clearer description,
 recognisable photographs, landmarks, or other relevant evidence.
-`,
+`
       };
-
     case "invalid_location":
       return {
         rejectionType: "Invalid Location",
         instructions: `
 Explain that the submitted address or coordinates could not be reliably identified.
 Ask the citizen to provide an accurate address, nearby landmark, or updated GPS position.
-`,
+`
       };
-
     default:
       return {
         rejectionType: "Other",
         instructions: `
 Explain clearly and respectfully why the report does not currently satisfy the review criteria.
 Do not invent missing facts.
-`,
+`
       };
   }
 }
-
 function createRejectionPrompt(args) {
   const configuration = getRejectionConfiguration(args.suggestionSubType);
-
   return `
 You are the CityCare AI Issue Reviewer.
 
@@ -379,14 +339,8 @@ Return only one valid JSON object:
 }
 `.trim();
 }
-
 function safelyParseGeminiJson(text) {
-  const cleanedText = text
-    .trim()
-    .replace(/^```json\s*/i, "")
-    .replace(/^```\s*/i, "")
-    .replace(/\s*```$/i, "");
-
+  const cleanedText = text.trim().replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/\s*```$/i, "");
   try {
     return JSON.parse(cleanedText);
   } catch {
@@ -394,31 +348,21 @@ function safelyParseGeminiJson(text) {
     throw new Error("Gemini returned an invalid JSON response.");
   }
 }
-
-export const reviewIssueWithGemini = action({
+const reviewIssueWithGemini = action({
   args: reviewIssueArgs,
-
   handler: async (_ctx, args) => {
     const apiKey = process.env.GEMINI_API_KEY;
-
     if (!apiKey) {
-      throw new Error(
-        "GEMINI_API_KEY is not configured in the Convex environment.",
-      );
+      throw new Error("GEMINI_API_KEY is not configured in the Convex environment.");
     }
-
     if (args.mode === "suggest" && !args.suggestionType) {
       throw new Error('suggestionType is required when mode is "suggest".');
     }
-
     const ai = new GoogleGenAI({
-      apiKey,
+      apiKey
     });
-
     const duplicateSummary = createDuplicateSummary(args.duplicateFlags);
-
     let prompt;
-
     if (args.mode === "scan") {
       prompt = createScanPrompt({
         unitOfficerDepartment: args.unitOfficerDepartment,
@@ -428,7 +372,7 @@ export const reviewIssueWithGemini = action({
         subcategory: args.subcategory,
         location: args.location,
         duplicateSummary,
-        hasImages: Boolean(args.images?.length),
+        hasImages: Boolean(args.images?.length)
       });
     } else if (args.suggestionType === "verify") {
       prompt = createVerificationPrompt({
@@ -438,7 +382,7 @@ export const reviewIssueWithGemini = action({
         description: args.description,
         category: args.category,
         subcategory: args.subcategory,
-        location: args.location,
+        location: args.location
       });
     } else {
       prompt = createRejectionPrompt({
@@ -449,59 +393,51 @@ export const reviewIssueWithGemini = action({
         category: args.category,
         subcategory: args.subcategory,
         location: args.location,
-        duplicateSummary,
+        duplicateSummary
       });
     }
-
     const contents = [prompt];
-
-    // Images are required only for the full scan.
-    // Verification/rejection drafts do not need to resend image payloads.
     if (args.mode === "scan") {
       const imageUrls = (args.images ?? []).filter(Boolean).slice(0, 4);
-
-      const processedImages = await Promise.all(
-        imageUrls.map(imageUrlToBase64),
-      );
-
+      const processedImages = await Promise.all(imageUrls.map(imageUrlToBase64));
       for (const image of processedImages) {
         if (!image) continue;
-
         contents.push({
           inlineData: {
             data: image.data,
-            mimeType: image.mimeType,
-          },
+            mimeType: image.mimeType
+          }
         });
       }
     }
-
     try {
       const response = await ai.models.generateContent({
         // Keep this configurable because available model identifiers can change.
-        model: process.env.GEMINI_REVIEW_MODEL || "gemini-3.6-flash",
+        model: process.env.GEMINI_REVIEW_MODEL || "gemini-3.5-flash-lite",
         contents,
         config: {
           temperature: 0.2,
-          responseMimeType: "application/json",
-        },
+          responseMimeType: "application/json"
+        }
       });
-
       const responseText = response.text;
-
       if (!responseText) {
         throw new Error("Gemini returned an empty response.");
       }
-
-      return safelyParseGeminiJson(responseText);
+      const parsed = safelyParseGeminiJson(responseText);
+      if (args.mode === "scan" && parsed && typeof parsed === "object") {
+        parsed.suggestedWorkChecklist = Array.isArray(parsed.suggestedWorkChecklist) ? validateAndSanitizeAiSuggestedItems(parsed.suggestedWorkChecklist).slice(0, 4) : [];
+      }
+      return parsed;
     } catch (error) {
       console.error("Gemini issue review failed:", error);
-
       if (error instanceof Error) {
         throw new Error(`Gemini review failed: ${error.message}`);
       }
-
       throw new Error("Gemini review failed for an unknown reason.");
     }
-  },
+  }
 });
+export {
+  reviewIssueWithGemini
+};

@@ -2,78 +2,48 @@ import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
 import { auditIssueActionMobile } from "./mobileAuditLogger";
 import { autoCloseActiveVisitForIssue, resolveIssueWorkCycle } from "./fieldVisits";
-
-// Helper function to resolve the admin's database user ID
+import { supersedeChecklistsForIssue } from "./workChecklists";
 async function resolveAdminUserId(ctx, adminUserIdStr) {
   if (adminUserIdStr) {
     try {
       const user = await ctx.db.get(adminUserIdStr);
-      if (
-        user &&
-        (user.role === "admin" ||
-          user.role === "city_admin" ||
-          user.role === "unit_officer")
-      ) {
+      if (user && (user.role === "admin" || user.role === "city_admin" || user.role === "unit_officer")) {
         return user._id;
       }
     } catch (e) {
-      // Not a valid ID format or not found
     }
   }
-
-  // Fallback 1: search for first admin in users table
-  const firstAdmin = await ctx.db
-    .query("users")
-    .withIndex("by_role", (q) => q.eq("role", "admin"))
-    .first();
+  const firstAdmin = await ctx.db.query("users").withIndex("by_role", (q) => q.eq("role", "admin")).first();
   if (firstAdmin) {
     return firstAdmin._id;
   }
-
-  // Fallback 2: filter query for admin role
-  const anyAdmin = await ctx.db
-    .query("users")
-    .filter((q) => q.eq(q.field("role"), "admin"))
-    .first();
+  const anyAdmin = await ctx.db.query("users").filter((q) => q.eq(q.field("role"), "admin")).first();
   if (anyAdmin) {
     return anyAdmin._id;
   }
-
-  // Fallback 3: create a mock admin user if none exists
   const newAdminId = await ctx.db.insert("users", {
     fullName: "System Admin",
     email: "admin@citycare.gov",
     password: "hashedpassword",
     role: "admin",
-    createdAt: new Date().toISOString(),
+    createdAt: (/* @__PURE__ */ new Date()).toISOString()
   });
   return newAdminId;
 }
-
-export const getSlaMonitoringIssues = query({
+const getSlaMonitoringIssues = query({
   args: {},
   handler: async (ctx) => {
-    const issues = await ctx.db
-      .query("issues")
-      .filter((q) => q.neq(q.field("status"), "resolved"))
-      .collect();
-
-    const allActions = await ctx.db
-      .query("escalationResolutionActions")
-      .collect();
-    const actionsByIssue = new Map();
+    const issues = await ctx.db.query("issues").filter((q) => q.neq(q.field("status"), "resolved")).collect();
+    const allActions = await ctx.db.query("escalationResolutionActions").collect();
+    const actionsByIssue = /* @__PURE__ */ new Map();
     allActions.forEach((action) => {
       const list = actionsByIssue.get(action.issueId) || [];
       list.push(action);
       actionsByIssue.set(action.issueId, list);
     });
-
     const enrichedIssues = await Promise.all(
       issues.map(async (issue) => {
-        // Fetch citizen details
         const citizenUser = await ctx.db.get(issue.reportedBy);
-
-        // Fetch assigned unit officer
         let assignedOfficer = null;
         if (issue.assignedUnitOfficer) {
           const uoUser = await ctx.db.get(issue.assignedUnitOfficer);
@@ -81,12 +51,10 @@ export const getSlaMonitoringIssues = query({
             assignedOfficer = {
               id: uoUser._id,
               full_name: uoUser.fullName,
-              role: "unit_officer",
+              role: "unit_officer"
             };
           }
         }
-
-        // Fetch assigned field officer
         let fieldOfficer = null;
         if (issue.assignedFieldOfficer) {
           const foUser = await ctx.db.get(issue.assignedFieldOfficer);
@@ -94,19 +62,15 @@ export const getSlaMonitoringIssues = query({
             fieldOfficer = {
               id: foUser._id,
               full_name: foUser.fullName,
-              role: "field_officer",
+              role: "field_officer"
             };
           }
         }
-
-        // Fetch escalatedBy
         let escalatedByName = "";
         if (issue.escalation?.escalatedBy) {
           const escUser = await ctx.db.get(issue.escalation.escalatedBy);
           if (escUser) escalatedByName = escUser.fullName;
         }
-
-        // Fetch action logs
         const actions = actionsByIssue.get(issue._id) || [];
         const enrichedActions = await Promise.all(
           actions.map(async (a) => {
@@ -119,12 +83,11 @@ export const getSlaMonitoringIssues = query({
               performed_at: a.performedAt,
               old_value: a.oldValue,
               new_value: a.newValue,
-              notes: a.notes,
+              notes: a.notes
             };
-          }),
+          })
         );
         enrichedActions.sort((x, y) => x.performed_at - y.performed_at);
-
         return {
           id: issue._id,
           ticket_id: issue.issueCode,
@@ -144,8 +107,7 @@ export const getSlaMonitoringIssues = query({
           escalated_by: escalatedByName,
           escalated_at: issue.escalation?.escalatedAt,
           escalation_count: issue.escalation?.escalationCount || 0,
-          escalation_admin_review_status:
-            issue.escalation?.adminReviewStatus || "pending",
+          escalation_admin_review_status: issue.escalation?.adminReviewStatus || "pending",
           escalation_resolved: issue.escalation?.resolved || false,
           escalation_resolved_at: issue.escalation?.resolvedAt,
           escalation_resolution_notes: issue.escalation?.resolutionNote,
@@ -153,16 +115,14 @@ export const getSlaMonitoringIssues = query({
           last_sla_extension_at: issue.lastSlaExtensionAt,
           assigned_officer: assignedOfficer,
           field_officer: fieldOfficer,
-          escalation_resolution_actions: enrichedActions,
+          escalation_resolution_actions: enrichedActions
         };
-      }),
+      })
     );
-
     return enrichedIssues;
-  },
+  }
 });
-
-export const escalateIssue = mutation({
+const escalateIssue = mutation({
   args: {
     issueId: v.id("issues"),
     prevIssueStatus: v.string(),
@@ -182,23 +142,17 @@ export const escalateIssue = mutation({
       v.literal("third_party_dependency"),
       v.literal("environmental_risk"),
       v.literal("administrative_approval_pending"),
-      v.literal("other"),
+      v.literal("other")
     ),
-    escalationPriority: v.union(
-      v.literal("medium"),
-      v.literal("high"),
-      v.literal("critical"),
-    ),
+    escalationPriority: v.union(v.literal("medium"), v.literal("high"), v.literal("critical")),
     escalationReason: v.string(),
-    adminUserId: v.optional(v.string()),
+    adminUserId: v.optional(v.string())
   },
   handler: async (ctx, args) => {
     const issue = await ctx.db.get(args.issueId);
     if (!issue) throw new Error("Issue not found");
-
     const now = Date.now();
     const adminDbId = await resolveAdminUserId(ctx, args.adminUserId);
-
     await ctx.db.patch(args.issueId, {
       escalatedToAdmin: true,
       status: "escalated",
@@ -212,19 +166,17 @@ export const escalateIssue = mutation({
         prevIssueStatus: args.prevIssueStatus,
         resolved: false,
         adminReviewStatus: "pending",
-        escalationCount: (issue.escalation?.escalationCount || 0) + 1,
-      },
+        escalationCount: (issue.escalation?.escalationCount || 0) + 1
+      }
     });
-
     await ctx.db.insert("escalationResolutionActions", {
       issueId: args.issueId,
       actionType: "escalate",
       performedBy: adminDbId,
       performedAt: now,
       newValue: args.escalationCategory,
-      notes: args.escalationReason,
+      notes: args.escalationReason
     });
-
     await ctx.db.insert("issueUpdates", {
       issueId: args.issueId,
       status: "escalated",
@@ -233,10 +185,8 @@ export const escalateIssue = mutation({
       role: "admin",
       attachments: [],
       scope: "officer_and_citizen",
-      createdAt: now,
+      createdAt: now
     });
-
-    // Notify Reporter
     await ctx.db.insert("notifications", {
       userId: issue.reportedBy,
       issueId: args.issueId,
@@ -244,10 +194,8 @@ export const escalateIssue = mutation({
       message: `Your issue has been escalated to administrative queue. Category: ${args.escalationCategory}`,
       type: "issue_escalated",
       read: false,
-      createdAt: now,
+      createdAt: now
     });
-
-    // Notify Officers
     if (issue.assignedUnitOfficer) {
       await ctx.db.insert("notifications", {
         userId: issue.assignedUnitOfficer,
@@ -256,7 +204,7 @@ export const escalateIssue = mutation({
         message: `An issue assigned to you has been escalated to administrative queue. Category: ${args.escalationCategory}`,
         type: "issue_escalated",
         read: false,
-        createdAt: now,
+        createdAt: now
       });
     }
     if (issue.assignedFieldOfficer) {
@@ -267,15 +215,10 @@ export const escalateIssue = mutation({
         message: `An issue assigned to you has been escalated to administrative queue. Category: ${args.escalationCategory}`,
         type: "issue_escalated",
         read: false,
-        createdAt: now,
+        createdAt: now
       });
     }
-
-    // Notify Admins
-    const admins = await ctx.db
-      .query("users")
-      .withIndex("by_role", (q) => q.eq("role", "admin"))
-      .collect();
+    const admins = await ctx.db.query("users").withIndex("by_role", (q) => q.eq("role", "admin")).collect();
     for (const admin of admins) {
       await ctx.db.insert("notifications", {
         userId: admin._id,
@@ -284,16 +227,11 @@ export const escalateIssue = mutation({
         message: `A new escalation is pending review: "${issue.title}". Category: ${args.escalationCategory}`,
         type: "issue_escalated",
         read: false,
-        createdAt: now,
+        createdAt: now
       });
     }
-
-    // Notify City Admins if critical
     if (args.escalationPriority === "critical") {
-      const cityAdmins = await ctx.db
-        .query("users")
-        .withIndex("by_role", (q) => q.eq("role", "city_admin"))
-        .collect();
+      const cityAdmins = await ctx.db.query("users").withIndex("by_role", (q) => q.eq("role", "city_admin")).collect();
       for (const ca of cityAdmins) {
         await ctx.db.insert("notifications", {
           userId: ca._id,
@@ -302,65 +240,50 @@ export const escalateIssue = mutation({
           message: `CRITICAL escalation requires immediate action: "${issue.title}". Category: ${args.escalationCategory}`,
           type: "issue_escalated",
           read: false,
-          createdAt: now,
+          createdAt: now
         });
       }
     }
-
     return { success: true };
-  },
+  }
 });
-
-export const reviewEscalation = mutation({
+const reviewEscalation = mutation({
   args: {
     issueId: v.id("issues"),
     adminUserId: v.optional(v.string()),
-    reviewedBy: v.optional(v.string()),
+    reviewedBy: v.optional(v.string())
   },
   handler: async (ctx, args) => {
     const issue = await ctx.db.get(args.issueId);
     if (!issue) throw new Error("Issue not found");
-
     const now = Date.now();
-    const adminDbId = await resolveAdminUserId(
-      ctx,
-      args.adminUserId || args.reviewedBy,
-    );
-
+    const adminDbId = await resolveAdminUserId(ctx, args.adminUserId || args.reviewedBy);
     await ctx.db.patch(args.issueId, {
-      escalation: issue.escalation
-        ? {
-            ...issue.escalation,
-            adminReviewStatus: "reviewed",
-          }
-        : undefined,
+      escalation: issue.escalation ? {
+        ...issue.escalation,
+        adminReviewStatus: "reviewed"
+      } : void 0
     });
-
     await ctx.db.insert("escalationResolutionActions", {
       issueId: args.issueId,
       actionType: "review_escalation",
       performedBy: adminDbId,
       performedAt: now,
-      notes: "Escalation reviewed by admin.",
+      notes: "Escalation reviewed by admin."
     });
-
     await ctx.db.insert("issueUpdates", {
       issueId: args.issueId,
       status: issue.status,
-      comment:
-        "Escalation reviewed by Administrator. Resolution pending action.",
+      comment: "Escalation reviewed by Administrator. Resolution pending action.",
       updatedBy: adminDbId,
       role: "admin",
       attachments: [],
       scope: "officer_and_citizen",
-      createdAt: now,
+      createdAt: now
     });
-
-    // Notify Officers & Reporter
     const parties = [issue.reportedBy];
     if (issue.assignedUnitOfficer) parties.push(issue.assignedUnitOfficer);
     if (issue.assignedFieldOfficer) parties.push(issue.assignedFieldOfficer);
-
     for (const p of parties) {
       await ctx.db.insert("notifications", {
         userId: p,
@@ -369,33 +292,25 @@ export const reviewEscalation = mutation({
         message: `The escalation for "${issue.title}" has been reviewed by the administrator.`,
         type: "escalation_reviewed",
         read: false,
-        createdAt: now,
+        createdAt: now
       });
     }
-
     return { success: true };
-  },
+  }
 });
-
-export const extendIssueSla = mutation({
+const extendIssueSla = mutation({
   args: {
     issueId: v.id("issues"),
     newDeadline: v.number(),
     notes: v.string(),
     adminId: v.optional(v.string()),
-    adminUserId: v.optional(v.string()),
+    adminUserId: v.optional(v.string())
   },
   handler: async (ctx, args) => {
     const issue = await ctx.db.get(args.issueId);
     if (!issue) throw new Error("Issue not found");
-
     const now = Date.now();
-    const adminDbId = await resolveAdminUserId(
-      ctx,
-      args.adminId || args.adminUserId,
-    );
-
-    // Auto-log review if pending
+    const adminDbId = await resolveAdminUserId(ctx, args.adminId || args.adminUserId);
     const currentStatus = issue.escalation?.adminReviewStatus;
     if (currentStatus === "pending" || !currentStatus) {
       await ctx.db.insert("escalationResolutionActions", {
@@ -403,32 +318,21 @@ export const extendIssueSla = mutation({
         actionType: "review_escalation",
         performedBy: adminDbId,
         performedAt: now,
-        notes: "Escalation reviewed automatically during resolution.",
+        notes: "Escalation reviewed automatically during resolution."
       });
     }
-
-    const oldDeadlineStr = issue.slaDeadline
-      ? new Date(issue.slaDeadline).toISOString()
-      : "None";
+    const oldDeadlineStr = issue.slaDeadline ? new Date(issue.slaDeadline).toISOString() : "None";
     const newDeadlineStr = new Date(args.newDeadline).toISOString();
-
     await ctx.db.patch(args.issueId, {
       slaDeadline: args.newDeadline,
       slaExtendedCount: (issue.slaExtendedCount || 0) + 1,
       lastSlaExtensionAt: now,
       slaBreached: false,
-      escalation: issue.escalation
-        ? {
-            ...issue.escalation,
-            adminReviewStatus:
-              !issue.escalation.adminReviewStatus ||
-              issue.escalation.adminReviewStatus === "pending"
-                ? "reviewed"
-                : issue.escalation.adminReviewStatus,
-          }
-        : undefined,
+      escalation: issue.escalation ? {
+        ...issue.escalation,
+        adminReviewStatus: !issue.escalation.adminReviewStatus || issue.escalation.adminReviewStatus === "pending" ? "reviewed" : issue.escalation.adminReviewStatus
+      } : void 0
     });
-
     await ctx.db.insert("escalationResolutionActions", {
       issueId: args.issueId,
       actionType: "extend_sla",
@@ -436,9 +340,8 @@ export const extendIssueSla = mutation({
       performedAt: now,
       oldValue: oldDeadlineStr,
       newValue: newDeadlineStr,
-      notes: args.notes,
+      notes: args.notes
     });
-
     await ctx.db.insert("issueUpdates", {
       issueId: args.issueId,
       status: issue.status,
@@ -447,14 +350,11 @@ export const extendIssueSla = mutation({
       role: "admin",
       attachments: [],
       scope: "officer_and_citizen",
-      createdAt: now,
+      createdAt: now
     });
-
-    // Notify Reporter and Assigned Officers
     const parties = [issue.reportedBy];
     if (issue.assignedUnitOfficer) parties.push(issue.assignedUnitOfficer);
     if (issue.assignedFieldOfficer) parties.push(issue.assignedFieldOfficer);
-
     for (const p of parties) {
       await ctx.db.insert("notifications", {
         userId: p,
@@ -463,20 +363,16 @@ export const extendIssueSla = mutation({
         message: `SLA target resolution deadline extended. New deadline: ${new Date(args.newDeadline).toLocaleDateString()}`,
         type: "sla_extended",
         read: false,
-        createdAt: now,
+        createdAt: now
       });
     }
-
     return { success: true };
-  },
+  }
 });
-
-export const reassignIssueOfficer = mutation({
+const reassignIssueOfficer = mutation({
   args: {
     issueId: v.id("issues"),
-    officerType: v.optional(
-      v.union(v.literal("unit_officer"), v.literal("field_officer")),
-    ),
+    officerType: v.optional(v.union(v.literal("unit_officer"), v.literal("field_officer"))),
     newOfficerProfileId: v.optional(v.string()),
     newUnitOfficerId: v.optional(v.string()),
     newFieldOfficerId: v.optional(v.string()),
@@ -484,18 +380,13 @@ export const reassignIssueOfficer = mutation({
     adminId: v.optional(v.string()),
     adminUserId: v.optional(v.string()),
     confirmCrossCity: v.optional(v.boolean()),
-    confirmDepartmentMismatch: v.optional(v.boolean()),
+    confirmDepartmentMismatch: v.optional(v.boolean())
   },
   handler: async (ctx, args) => {
     const issue = await ctx.db.get(args.issueId);
     if (!issue) throw new Error("Issue not found");
-
     const now = Date.now();
-    const adminDbId = await resolveAdminUserId(
-      ctx,
-      args.adminId || args.adminUserId,
-    );
-
+    const adminDbId = await resolveAdminUserId(ctx, args.adminId || args.adminUserId);
     const currentStatus = issue.escalation?.adminReviewStatus;
     if (currentStatus === "pending" || !currentStatus) {
       await ctx.db.insert("escalationResolutionActions", {
@@ -503,101 +394,60 @@ export const reassignIssueOfficer = mutation({
         actionType: "review_escalation",
         performedBy: adminDbId,
         performedAt: now,
-        notes: "Escalation reviewed automatically during resolution.",
+        notes: "Escalation reviewed automatically during resolution."
       });
     }
-
-    const effectiveType =
-      args.officerType ||
-      (args.newUnitOfficerId
-        ? "unit_officer"
-        : args.newFieldOfficerId
-          ? "field_officer"
-          : null);
-
+    const effectiveType = args.officerType || (args.newUnitOfficerId ? "unit_officer" : args.newFieldOfficerId ? "field_officer" : null);
     if (effectiveType === "unit_officer") {
       const candidateIdStr = args.newOfficerProfileId || args.newUnitOfficerId;
       if (!candidateIdStr) throw new Error("Unit Officer selection required");
-
       let profile = await ctx.db.get(candidateIdStr).catch(() => null);
       if (!profile) {
-        profile = await ctx.db
-          .query("unitOfficers")
-          .withIndex("by_user", (q) => q.eq("userId", candidateIdStr))
-          .unique();
+        profile = await ctx.db.query("unitOfficers").withIndex("by_user", (q) => q.eq("userId", candidateIdStr)).unique();
       }
       if (!profile) throw new Error("Selected Unit Officer profile not found.");
-
       const officerUser = await ctx.db.get(profile.userId);
       if (officerUser && officerUser.accountApproved === false) {
         throw new Error("Selected Unit Officer account is not approved.");
       }
-
-      if (
-        profile.city &&
-        issue.city &&
-        profile.city !== issue.city &&
-        !args.confirmCrossCity
-      ) {
+      if (profile.city && issue.city && profile.city !== issue.city && !args.confirmCrossCity) {
         return {
           code: "CROSS_CITY_CONFIRMATION_REQUIRED",
           message: `The selected officer belongs to ${profile.city}, while this issue belongs to ${issue.city}. Cross-city assignment confirmation is required.`,
           officerCity: profile.city,
-          issueCity: issue.city,
+          issueCity: issue.city
         };
       }
-
       const issueDept = issue.department || issue.category;
-      if (
-        profile.department &&
-        issueDept &&
-        profile.department !== issueDept &&
-        !args.confirmDepartmentMismatch
-      ) {
+      if (profile.department && issueDept && profile.department !== issueDept && !args.confirmDepartmentMismatch) {
         return {
           code: "DEPARTMENT_MISMATCH_CONFIRMATION_REQUIRED",
           message: `Issue Department: ${issueDept}. Selected Officer Department: ${profile.department}. Department mismatch confirmation is required.`,
           officerDept: profile.department,
-          issueDept,
+          issueDept
         };
       }
-
       const oldUo = issue.assignedUnitOfficer;
-
       if (oldUo) {
-        const oldUoProfile = await ctx.db
-          .query("unitOfficers")
-          .withIndex("by_user", (q) => q.eq("userId", oldUo))
-          .unique();
+        const oldUoProfile = await ctx.db.query("unitOfficers").withIndex("by_user", (q) => q.eq("userId", oldUo)).unique();
         if (oldUoProfile) {
           await ctx.db.patch(oldUoProfile._id, {
-            activeIssueIds: (oldUoProfile.activeIssueIds || []).filter(
-              (id) => id !== args.issueId,
-            ),
+            activeIssueIds: (oldUoProfile.activeIssueIds || []).filter((id) => id !== args.issueId)
           });
         }
       }
-
       await ctx.db.patch(profile._id, {
         activeIssueIds: Array.from(
-          new Set([...(profile.activeIssueIds || []), args.issueId]),
-        ),
+          /* @__PURE__ */ new Set([...profile.activeIssueIds || [], args.issueId])
+        )
       });
-
       await ctx.db.patch(args.issueId, {
         assignedUnitOfficer: profile.userId,
-        escalation: issue.escalation
-          ? {
-              ...issue.escalation,
-              adminReviewStatus:
-                issue.escalation.adminReviewStatus === "pending" ||
-                !issue.escalation.adminReviewStatus
-                  ? "reviewed"
-                  : issue.escalation.adminReviewStatus,
-            }
-          : undefined,
+        escalation: issue.escalation ? {
+          ...issue.escalation,
+          adminReviewStatus: issue.escalation.adminReviewStatus === "pending" || !issue.escalation.adminReviewStatus ? "reviewed" : issue.escalation.adminReviewStatus
+        } : void 0
       });
-
       await ctx.db.insert("escalationResolutionActions", {
         issueId: args.issueId,
         actionType: "reassign_unit_officer",
@@ -605,9 +455,8 @@ export const reassignIssueOfficer = mutation({
         performedAt: now,
         oldValue: oldUo || "",
         newValue: profile.userId,
-        notes: args.notes,
+        notes: args.notes
       });
-
       await ctx.db.insert("issueUpdates", {
         issueId: args.issueId,
         status: issue.status,
@@ -616,113 +465,87 @@ export const reassignIssueOfficer = mutation({
         role: "admin",
         attachments: [],
         scope: "officer_and_citizen",
-        createdAt: now,
+        createdAt: now
       });
-
       return { success: true };
     } else if (effectiveType === "field_officer") {
       const candidateIdStr = args.newOfficerProfileId || args.newFieldOfficerId;
       if (!candidateIdStr) throw new Error("Field Officer selection required");
-
       let profile = await ctx.db.get(candidateIdStr).catch(() => null);
       if (!profile) {
-        profile = await ctx.db
-          .query("fieldOfficers")
-          .withIndex("by_user", (q) => q.eq("userId", candidateIdStr))
-          .unique();
+        profile = await ctx.db.query("fieldOfficers").withIndex("by_user", (q) => q.eq("userId", candidateIdStr)).unique();
       }
-      if (!profile)
-        throw new Error("Selected Field Officer profile not found.");
-
+      if (!profile) throw new Error("Selected Field Officer profile not found.");
       const officerUser = await ctx.db.get(profile.userId);
       if (officerUser && officerUser.accountApproved === false) {
         throw new Error("Selected Field Officer account is not approved.");
       }
-
-      if (
-        profile.city &&
-        issue.city &&
-        profile.city !== issue.city &&
-        !args.confirmCrossCity
-      ) {
+      if (profile.city && issue.city && profile.city !== issue.city && !args.confirmCrossCity) {
         return {
           code: "CROSS_CITY_CONFIRMATION_REQUIRED",
           message: `The selected officer belongs to ${profile.city}, while this issue belongs to ${issue.city}. Cross-city assignment confirmation is required.`,
           officerCity: profile.city,
-          issueCity: issue.city,
+          issueCity: issue.city
         };
       }
-
       const issueDept = issue.department || issue.category;
-      if (
-        profile.department &&
-        issueDept &&
-        profile.department !== issueDept &&
-        !args.confirmDepartmentMismatch
-      ) {
+      if (profile.department && issueDept && profile.department !== issueDept && !args.confirmDepartmentMismatch) {
         return {
           code: "DEPARTMENT_MISMATCH_CONFIRMATION_REQUIRED",
           message: `Issue Department: ${issueDept}. Selected Officer Department: ${profile.department}. Department mismatch confirmation is required.`,
           officerDept: profile.department,
-          issueDept,
+          issueDept
         };
       }
-
       const oldFo = issue.assignedFieldOfficer;
-
       if (oldFo) {
-        const oldFoProfile = await ctx.db
-          .query("fieldOfficers")
-          .withIndex("by_user", (q) => q.eq("userId", oldFo))
-          .unique();
+        const oldFoProfile = await ctx.db.query("fieldOfficers").withIndex("by_user", (q) => q.eq("userId", oldFo)).unique();
         if (oldFoProfile) {
-          const assigned = (oldFoProfile.assignedIssueIds || []).filter(
-            (id) => id !== args.issueId,
+          const assigned2 = (oldFoProfile.assignedIssueIds || []).filter(
+            (id) => id !== args.issueId
           );
           await ctx.db.patch(oldFoProfile._id, {
-            assignedIssueIds: assigned,
-            currentActiveIssues: assigned.length,
+            assignedIssueIds: assigned2,
+            currentActiveIssues: assigned2.length
           });
         }
       }
-
       const assigned = Array.from(
-        new Set([...(profile.assignedIssueIds || []), args.issueId]),
+        /* @__PURE__ */ new Set([...profile.assignedIssueIds || [], args.issueId])
       );
       await ctx.db.patch(profile._id, {
         assignedIssueIds: assigned,
-        currentActiveIssues: assigned.length,
+        currentActiveIssues: assigned.length
       });
-
-      const isFoChanging = Boolean(oldFo && oldFo !== profile.userId);
+      const isFoReplaced = Boolean(oldFo && oldFo !== profile.userId);
+      const nextWorkCycle = isFoReplaced ? resolveIssueWorkCycle(issue) + 1 : resolveIssueWorkCycle(issue);
       await ctx.db.patch(args.issueId, {
         assignedFieldOfficer: profile.userId,
-        workCycle: isFoChanging
-          ? resolveIssueWorkCycle(issue) + 1
-          : resolveIssueWorkCycle(issue),
-        ...(isFoChanging ? { verificationDraft: undefined } : {}),
-        escalation: issue.escalation
-          ? {
-              ...issue.escalation,
-              adminReviewStatus:
-                issue.escalation.adminReviewStatus === "pending" ||
-                !issue.escalation.adminReviewStatus
-                  ? "reviewed"
-                  : issue.escalation.adminReviewStatus,
-            }
-          : undefined,
+        workCycle: nextWorkCycle,
+        ...isFoReplaced ? { verificationDraft: void 0 } : {},
+        escalation: issue.escalation ? {
+          ...issue.escalation,
+          adminReviewStatus: issue.escalation.adminReviewStatus === "pending" || !issue.escalation.adminReviewStatus ? "reviewed" : issue.escalation.adminReviewStatus
+        } : void 0
       });
-
       if (oldFo && oldFo !== profile.userId) {
         await autoCloseActiveVisitForIssue(ctx, {
           issue,
-          reason:
-            "Automatically cancelled: issue reassigned to another Field Officer.",
+          reason: "Automatically cancelled: issue reassigned to another Field Officer.",
           performedByUserId: adminDbId,
-          performerRole: "admin",
+          performerRole: "admin"
+        });
+        await supersedeChecklistsForIssue(
+          ctx,
+          args.issueId,
+          "Field Officer reassigned during escalation handling",
+          resolveIssueWorkCycle(issue)
+        );
+        await ctx.db.patch(args.issueId, {
+          activeChecklistId: void 0,
+          workChecklistPolicyApplied: true
         });
       }
-
       await ctx.db.insert("escalationResolutionActions", {
         issueId: args.issueId,
         actionType: "reassign_field_officer",
@@ -730,9 +553,8 @@ export const reassignIssueOfficer = mutation({
         performedAt: now,
         oldValue: oldFo || "",
         newValue: profile.userId,
-        notes: args.notes,
+        notes: args.notes
       });
-
       await ctx.db.insert("issueUpdates", {
         issueId: args.issueId,
         status: issue.status,
@@ -741,51 +563,35 @@ export const reassignIssueOfficer = mutation({
         role: "admin",
         attachments: [],
         scope: "officer_and_citizen",
-        createdAt: now,
+        createdAt: now
       });
-
       return { success: true };
     }
-
     throw new Error("Invalid officer type specified for reassignment.");
-  },
+  }
 });
-
-export const changeIssueCategory = mutation({
+const changeIssueCategory = mutation({
   args: {
     issueId: v.id("issues"),
     newCategory: v.string(),
     notes: v.string(),
     adminId: v.optional(v.string()),
-    adminUserId: v.optional(v.string()),
+    adminUserId: v.optional(v.string())
   },
   handler: async (ctx, args) => {
     const issue = await ctx.db.get(args.issueId);
     if (!issue) throw new Error("Issue not found");
-
     const now = Date.now();
-    const adminDbId = await resolveAdminUserId(
-      ctx,
-      args.adminId || args.adminUserId,
-    );
-
+    const adminDbId = await resolveAdminUserId(ctx, args.adminId || args.adminUserId);
     const oldCategory = issue.category;
-
     await ctx.db.patch(args.issueId, {
       category: args.newCategory,
       department: args.newCategory,
-      escalation: issue.escalation
-        ? {
-            ...issue.escalation,
-            adminReviewStatus:
-              !issue.escalation.adminReviewStatus ||
-              issue.escalation.adminReviewStatus === "pending"
-                ? "reviewed"
-                : issue.escalation.adminReviewStatus,
-          }
-        : undefined,
+      escalation: issue.escalation ? {
+        ...issue.escalation,
+        adminReviewStatus: !issue.escalation.adminReviewStatus || issue.escalation.adminReviewStatus === "pending" ? "reviewed" : issue.escalation.adminReviewStatus
+      } : void 0
     });
-
     await ctx.db.insert("escalationResolutionActions", {
       issueId: args.issueId,
       actionType: "change_category",
@@ -793,9 +599,8 @@ export const changeIssueCategory = mutation({
       performedAt: now,
       oldValue: oldCategory,
       newValue: args.newCategory,
-      notes: args.notes,
+      notes: args.notes
     });
-
     await ctx.db.insert("issueUpdates", {
       issueId: args.issueId,
       status: issue.status,
@@ -804,57 +609,42 @@ export const changeIssueCategory = mutation({
       role: "admin",
       attachments: [],
       scope: "officer_and_citizen",
-      createdAt: now,
+      createdAt: now
     });
-
     return { success: true };
-  },
+  }
 });
-
-export const approveEscalation = mutation({
+const approveEscalation = mutation({
   args: {
     issueId: v.id("issues"),
     notes: v.string(),
     adminId: v.optional(v.string()),
-    adminUserId: v.optional(v.string()),
+    adminUserId: v.optional(v.string())
   },
   handler: async (ctx, args) => {
     const issue = await ctx.db.get(args.issueId);
     if (!issue) throw new Error("Issue not found");
-
     const now = Date.now();
-    const adminDbId = await resolveAdminUserId(
-      ctx,
-      args.adminId || args.adminUserId,
-    );
-
-    const targetStatus =
-      issue.status === "escalated"
-        ? issue.escalation?.prevIssueStatus || "in_progress"
-        : issue.status;
-
+    const adminDbId = await resolveAdminUserId(ctx, args.adminId || args.adminUserId);
+    const targetStatus = issue.status === "escalated" ? issue.escalation?.prevIssueStatus || "in_progress" : issue.status;
     await ctx.db.patch(args.issueId, {
       status: targetStatus,
       escalatedToAdmin: false,
-      escalation: issue.escalation
-        ? {
-            ...issue.escalation,
-            resolved: true,
-            resolvedAt: now,
-            resolutionNote: args.notes,
-            adminReviewStatus: "resolved",
-          }
-        : undefined,
+      escalation: issue.escalation ? {
+        ...issue.escalation,
+        resolved: true,
+        resolvedAt: now,
+        resolutionNote: args.notes,
+        adminReviewStatus: "resolved"
+      } : void 0
     });
-
     await ctx.db.insert("escalationResolutionActions", {
       issueId: args.issueId,
       actionType: "approve_escalation",
       performedBy: adminDbId,
       performedAt: now,
-      notes: args.notes,
+      notes: args.notes
     });
-
     await ctx.db.insert("issueUpdates", {
       issueId: args.issueId,
       status: targetStatus,
@@ -863,13 +653,9 @@ export const approveEscalation = mutation({
       role: "admin",
       attachments: [],
       scope: "officer_and_citizen",
-      createdAt: now,
+      createdAt: now
     });
-
-    const notifyUsers = [
-      issue.assignedUnitOfficer,
-      issue.assignedFieldOfficer,
-    ].filter(Boolean);
+    const notifyUsers = [issue.assignedUnitOfficer, issue.assignedFieldOfficer].filter(Boolean);
     for (const p of notifyUsers) {
       await ctx.db.insert("notifications", {
         userId: p,
@@ -878,20 +664,18 @@ export const approveEscalation = mutation({
         message: `The escalation review has been resolved. Action: ${args.notes}`,
         type: "escalation_resolved",
         read: false,
-        createdAt: now,
+        createdAt: now
       });
     }
-
     return { success: true };
-  },
+  }
 });
-
-export const rejectEscalation = mutation({
+const rejectEscalation = mutation({
   args: {
     issueId: v.id("issues"),
     reason: v.string(),
     adminId: v.optional(v.string()),
-    adminUserId: v.optional(v.string()),
+    adminUserId: v.optional(v.string())
   },
   handler: async (ctx, args) => {
     const issue = await ctx.db.get(args.issueId);
@@ -899,34 +683,25 @@ export const rejectEscalation = mutation({
     if (!issue.escalation) {
       throw new Error("This issue does not have an active escalation.");
     }
-
     const reason = args.reason.trim();
     if (!reason) {
-      throw new Error(
-        "A reason for rejecting the escalation response is required.",
-      );
+      throw new Error("A reason for rejecting the escalation response is required.");
     }
-
     const now = Date.now();
-    const adminDbId = await resolveAdminUserId(
-      ctx,
-      args.adminId || args.adminUserId,
-    );
-
+    const adminDbId = await resolveAdminUserId(ctx, args.adminId || args.adminUserId);
     await ctx.db.patch(args.issueId, {
       escalatedToAdmin: true,
       escalation: {
         ...issue.escalation,
         resolved: false,
-        resolvedAt: undefined,
-        resolutionNote: undefined,
+        resolvedAt: void 0,
+        resolutionNote: void 0,
         adminReviewStatus: "reviewed",
         responseRejectedAt: now,
         responseRejectedBy: adminDbId,
-        responseRejectionReason: reason,
-      },
+        responseRejectionReason: reason
+      }
     });
-
     await ctx.db.insert("escalationResolutionActions", {
       issueId: args.issueId,
       actionType: "reject_escalation_response",
@@ -934,9 +709,8 @@ export const rejectEscalation = mutation({
       performedAt: now,
       oldValue: issue.escalation.adminReviewStatus || "pending",
       newValue: "reviewed",
-      notes: reason,
+      notes: reason
     });
-
     await ctx.db.insert("issueUpdates", {
       issueId: args.issueId,
       status: issue.status,
@@ -945,13 +719,9 @@ export const rejectEscalation = mutation({
       role: "admin",
       attachments: [],
       scope: "officer_and_citizen",
-      createdAt: now,
+      createdAt: now
     });
-
-    const notifyUsers = [
-      issue.assignedUnitOfficer,
-      issue.assignedFieldOfficer,
-    ].filter(Boolean);
+    const notifyUsers = [issue.assignedUnitOfficer, issue.assignedFieldOfficer].filter(Boolean);
     for (const p of notifyUsers) {
       await ctx.db.insert("notifications", {
         userId: p,
@@ -960,90 +730,62 @@ export const rejectEscalation = mutation({
         message: `The submitted response for escalation on issue ${issue.code || issue.ticket_id || issue.title} was not accepted. Further corrective action is required. Reason: ${reason}`,
         type: "assigned",
         read: false,
-        createdAt: now,
+        createdAt: now
       });
     }
-
     return {
       success: true,
       issueStatus: issue.status,
-      escalationStatus: "reviewed",
+      escalationStatus: "reviewed"
     };
-  },
+  }
 });
-
-export const getEscalationAnalytics = query({
+const getEscalationAnalytics = query({
   args: {},
   handler: async (ctx) => {
     const issues = await ctx.db.query("issues").collect();
     const now = Date.now();
-
     const escalatedIssues = issues.filter((i) => i.escalatedToAdmin);
-
     const totalEscalations = escalatedIssues.length;
     const criticalEscalations = escalatedIssues.filter(
-      (i) => i.escalation?.priority === "critical",
+      (i) => i.escalation?.priority === "critical"
     ).length;
     const pendingReviews = escalatedIssues.filter(
-      (i) =>
-        i.escalation?.adminReviewStatus === "pending" ||
-        !i.escalation?.adminReviewStatus,
+      (i) => i.escalation?.adminReviewStatus === "pending" || !i.escalation?.adminReviewStatus
     ).length;
-    const resolvedEscalations = escalatedIssues.filter(
-      (i) => i.escalation?.resolved,
-    ).length;
+    const resolvedEscalations = escalatedIssues.filter((i) => i.escalation?.resolved).length;
     const repeatedEscalations = escalatedIssues.filter(
-      (i) => (i.escalation?.escalationCount || 0) > 1,
+      (i) => (i.escalation?.escalationCount || 0) > 1
     ).length;
-
-    // Calculate Average Delay Hours for breached issues
     const breachedIssues = issues.filter(
-      (i) =>
-        i.slaDeadline &&
-        i.slaDeadline < now &&
-        !["resolved", "closed", "rejected", "withdrawn"].includes(
-          (i.status || "").toLowerCase(),
-        ),
+      (i) => i.slaDeadline && i.slaDeadline < now && !["resolved", "closed", "rejected", "withdrawn"].includes((i.status || "").toLowerCase())
     );
     const totalDelayMs = breachedIssues.reduce(
       (sum, i) => sum + (now - i.slaDeadline),
-      0,
+      0
     );
-    const averageDelayHours =
-      breachedIssues.length > 0
-        ? Math.round(totalDelayMs / (1000 * 60 * 60) / breachedIssues.length)
-        : 0;
-
-    // Escalations by category
+    const averageDelayHours = breachedIssues.length > 0 ? Math.round(totalDelayMs / (1e3 * 60 * 60) / breachedIssues.length) : 0;
     const categoryCounts = {};
     escalatedIssues.forEach((i) => {
       const cat = i.escalation?.category || "other";
       categoryCounts[cat] = (categoryCounts[cat] || 0) + 1;
     });
-    const escalationsByCategory = Object.entries(categoryCounts).map(
-      ([category, count]) => ({
-        category,
-        count,
-      }),
-    );
-
-    // Escalations by department (issue category)
+    const escalationsByCategory = Object.entries(categoryCounts).map(([category, count]) => ({
+      category,
+      count
+    }));
     const deptCounts = {};
     escalatedIssues.forEach((i) => {
       const dept = i.category || "Other";
       deptCounts[dept] = (deptCounts[dept] || 0) + 1;
     });
-    const escalationsByDepartment = Object.entries(deptCounts).map(
-      ([department, count]) => ({
-        department,
-        count,
-      }),
-    );
-
-    // Most delayed officers
-    const officerDelayMap = new Map();
+    const escalationsByDepartment = Object.entries(deptCounts).map(([department, count]) => ({
+      department,
+      count
+    }));
+    const officerDelayMap = /* @__PURE__ */ new Map();
     for (const issue of breachedIssues) {
-      const delayHours = (now - issue.slaDeadline) / (1000 * 60 * 60);
+      const delayHours = (now - issue.slaDeadline) / (1e3 * 60 * 60);
       if (issue.assignedFieldOfficer) {
         const fo = await ctx.db.get(issue.assignedFieldOfficer);
         if (fo) {
@@ -1059,11 +801,7 @@ export const getEscalationAnalytics = query({
         }
       }
     }
-    const mostDelayedOfficers = Array.from(officerDelayMap.entries())
-      .map(([name, delay]) => ({ name, delay: Math.round(delay) }))
-      .sort((a, b) => b.delay - a.delay)
-      .slice(0, 5);
-
+    const mostDelayedOfficers = Array.from(officerDelayMap.entries()).map(([name, delay]) => ({ name, delay: Math.round(delay) })).sort((a, b) => b.delay - a.delay).slice(0, 5);
     return {
       totalEscalations,
       criticalEscalations,
@@ -1073,318 +811,178 @@ export const getEscalationAnalytics = query({
       repeatedEscalations,
       escalationsByCategory,
       escalationsByDepartment,
-      mostDelayedOfficers,
+      mostDelayedOfficers
     };
-  },
+  }
 });
-
-// Mobile Escalation Functions
-export const getEscalationDetailsByIssueId = query({
+const getEscalationDetailsByIssueId = query({
   args: {
-    issueId: v.id('issues'),
+    issueId: v.id("issues")
   },
-
   handler: async (ctx, args) => {
     const issue = await ctx.db.get(args.issueId);
-
     if (!issue) return null;
-
-    const actions = await ctx.db
-
-      .query('escalationResolutionActions')
-
-      .withIndex('by_issue', (q) => q.eq('issueId', args.issueId))
-
-      .collect();
-
+    const actions = await ctx.db.query("escalationResolutionActions").withIndex("by_issue", (q) => q.eq("issueId", args.issueId)).collect();
     const enrichedActions = await Promise.all(
       actions.map(async (a) => {
         const performer = await ctx.db.get(a.performedBy);
-
         return {
           id: a._id,
-
           issueId: a.issueId,
-
           type: a.actionType,
-
-          performedBy: performer ? performer.fullName : 'System Admin',
-
+          performedBy: performer ? performer.fullName : "System Admin",
           performedAt: a.performedAt,
-
           oldValue: a.oldValue,
-
           newValue: a.newValue,
-
-          notes: a.notes,
+          notes: a.notes
         };
       })
     );
-
     enrichedActions.sort((x, y) => x.performedAt - y.performedAt);
-
     return {
       escalatedToAdmin: issue.escalatedToAdmin || false,
-
       status: issue.status,
-
       escalation: issue.escalation || null,
-
-      actions: enrichedActions,
+      actions: enrichedActions
     };
-  },
+  }
 });
-
-export const escalateIssueMobile = mutation({
+const escalateIssueMobile = mutation({
   args: {
-    issueId: v.id('issues'),
-
+    issueId: v.id("issues"),
     prevIssueStatus: v.string(),
-
     escalationCategory: v.union(
-      v.literal('sla_breach'),
-
-      v.literal('resource_shortage'),
-
-      v.literal('technical_complexity'),
-
-      v.literal('public_safety_risk'),
-
-      v.literal('legal_or_regulatory'),
-
-      v.literal('citizen_escalation'),
-
-      v.literal('repeat_failure'),
-
-      v.literal('cross_department_dependency'),
-
-      v.literal('budget_approval_required'),
-
-      v.literal('emergency_response'),
-
-      v.literal('officer_non_responsiveness'),
-
-      v.literal('technical_dependency'),
-
-      v.literal('third_party_dependency'),
-
-      v.literal('environmental_risk'),
-
-      v.literal('administrative_approval_pending'),
-
-      v.literal('other')
+      v.literal("sla_breach"),
+      v.literal("resource_shortage"),
+      v.literal("technical_complexity"),
+      v.literal("public_safety_risk"),
+      v.literal("legal_or_regulatory"),
+      v.literal("citizen_escalation"),
+      v.literal("repeat_failure"),
+      v.literal("cross_department_dependency"),
+      v.literal("budget_approval_required"),
+      v.literal("emergency_response"),
+      v.literal("officer_non_responsiveness"),
+      v.literal("technical_dependency"),
+      v.literal("third_party_dependency"),
+      v.literal("environmental_risk"),
+      v.literal("administrative_approval_pending"),
+      v.literal("other")
     ),
-
-    escalationPriority: v.union(v.literal('medium'), v.literal('high'), v.literal('critical')),
-
+    escalationPriority: v.union(v.literal("medium"), v.literal("high"), v.literal("critical")),
     escalationReason: v.string(),
-
-    adminUserId: v.string(),
+    adminUserId: v.string()
   },
-
   handler: async (ctx, args) => {
     const issue = await ctx.db.get(args.issueId);
-
-    if (!issue) throw new Error('Issue not found');
-
+    if (!issue) throw new Error("Issue not found");
     const now = Date.now();
-
     const adminDbId = await resolveAdminUserId(ctx, args.adminUserId);
-
     await ctx.db.patch(args.issueId, {
       escalatedToAdmin: true,
-
-      status: 'escalated',
-
+      status: "escalated",
       escalation: {
         category: args.escalationCategory,
-
         priority: args.escalationPriority,
-
         reason: args.escalationReason,
-
-        comments: '',
-
+        comments: "",
         escalatedBy: adminDbId,
-
         escalatedAt: now,
-
         prevIssueStatus: args.prevIssueStatus,
-
         resolved: false,
-
-        adminReviewStatus: 'pending',
-
-        escalationCount: (issue.escalation?.escalationCount || 0) + 1,
-      },
+        adminReviewStatus: "pending",
+        escalationCount: (issue.escalation?.escalationCount || 0) + 1
+      }
     });
-
-    await ctx.db.insert('escalationResolutionActions', {
+    await ctx.db.insert("escalationResolutionActions", {
       issueId: args.issueId,
-
-      actionType: 'escalate',
-
+      actionType: "escalate",
       performedBy: adminDbId,
-
       performedAt: now,
-
       newValue: args.escalationCategory,
-
-      notes: args.escalationReason,
+      notes: args.escalationReason
     });
-
-    await ctx.db.insert('issueUpdates', {
+    await ctx.db.insert("issueUpdates", {
       issueId: args.issueId,
-
-      status: 'escalated',
-
+      status: "escalated",
       comment: `Escalated to Admin. Category: ${args.escalationCategory}. Priority: ${args.escalationPriority}. Reason: ${args.escalationReason}`,
-
       updatedBy: adminDbId,
-
-      role: 'admin',
-
+      role: "admin",
       attachments: [],
-
-      scope: 'officer_and_citizen',
-
-      createdAt: now,
+      scope: "officer_and_citizen",
+      createdAt: now
     });
-
-    // Notify Reporter
-
-    await ctx.db.insert('notifications', {
+    await ctx.db.insert("notifications", {
       userId: issue.reportedBy,
-
       issueId: args.issueId,
-
       title: `Issue Escalated - "${issue.title}"`,
-
       message: `Your issue has been escalated to administrative queue. Category: ${args.escalationCategory}`,
-
-      type: 'issue_escalated',
-
+      type: "issue_escalated",
       read: false,
-
-      createdAt: now,
+      createdAt: now
     });
-
-    // Notify Officers
-
     if (issue.assignedUnitOfficer) {
-      await ctx.db.insert('notifications', {
+      await ctx.db.insert("notifications", {
         userId: issue.assignedUnitOfficer,
-
         issueId: args.issueId,
-
         title: `Assigned Issue Escalated - "${issue.title}"`,
-
         message: `An issue assigned to you has been escalated to administrative queue. Category: ${args.escalationCategory}`,
-
-        type: 'issue_escalated',
-
+        type: "issue_escalated",
         read: false,
-
-        createdAt: now,
+        createdAt: now
       });
     }
-
     if (issue.assignedFieldOfficer) {
-      await ctx.db.insert('notifications', {
+      await ctx.db.insert("notifications", {
         userId: issue.assignedFieldOfficer,
-
         issueId: args.issueId,
-
         title: `Assigned Issue Escalated - "${issue.title}"`,
-
         message: `An issue assigned to you has been escalated to administrative queue. Category: ${args.escalationCategory}`,
-
-        type: 'issue_escalated',
-
+        type: "issue_escalated",
         read: false,
-
-        createdAt: now,
+        createdAt: now
       });
     }
-
-    // Notify Admins
-
-    const admins = await ctx.db
-
-      .query('users')
-
-      .withIndex('by_role', (q) => q.eq('role', 'admin'))
-
-      .collect();
-
+    const admins = await ctx.db.query("users").withIndex("by_role", (q) => q.eq("role", "admin")).collect();
     for (const admin of admins) {
-      await ctx.db.insert('notifications', {
+      await ctx.db.insert("notifications", {
         userId: admin._id,
-
         issueId: args.issueId,
-
         title: `Escalation Pending - "${issue.title}"`,
-
         message: `A new escalation is pending review: "${issue.title}". Category: ${args.escalationCategory}`,
-
-        type: 'issue_escalated',
-
+        type: "issue_escalated",
         read: false,
-
-        createdAt: now,
+        createdAt: now
       });
     }
-
-    // Notify City Admins if critical
-
-    if (args.escalationPriority === 'critical') {
-      const cityAdmins = await ctx.db
-
-        .query('users')
-
-        .withIndex('by_role', (q) => q.eq('role', 'city_admin'))
-
-        .collect();
-
+    if (args.escalationPriority === "critical") {
+      const cityAdmins = await ctx.db.query("users").withIndex("by_role", (q) => q.eq("role", "city_admin")).collect();
       for (const ca of cityAdmins) {
-        await ctx.db.insert('notifications', {
+        await ctx.db.insert("notifications", {
           userId: ca._id,
-
           issueId: args.issueId,
-
           title: `URGENT: Critical Escalation - "${issue.title}"`,
-
           message: `CRITICAL escalation requires immediate action: "${issue.title}". Category: ${args.escalationCategory}`,
-
-          type: 'issue_escalated',
-
+          type: "issue_escalated",
           read: false,
-
-          createdAt: now,
+          createdAt: now
         });
       }
     }
-
-    // Escalation Audit Log
     await auditIssueActionMobile(ctx, {
       issue,
-
       performedByUserId: args.adminUserId,
       performerRole: "unit_officer",
-
       action: "issue_escalated",
       actionCategory: "escalation",
-
       oldValue: {
         status: issue.status,
         escalatedToAdmin: issue.escalatedToAdmin ?? false,
-        escalation: issue.escalation ?? null,
+        escalation: issue.escalation ?? null
       },
-
       newValue: {
         status: "escalated",
         escalatedToAdmin: true,
-
         escalation: {
           category: args.escalationCategory,
           priority: args.escalationPriority,
@@ -1394,18 +992,25 @@ export const escalateIssueMobile = mutation({
           prevIssueStatus: args.prevIssueStatus,
           resolved: false,
           adminReviewStatus: "pending",
-          escalationCount: (issue.escalation?.escalationCount || 0) + 1,
-        },
+          escalationCount: (issue.escalation?.escalationCount || 0) + 1
+        }
       },
-
       reason: args.escalationReason,
-
-      description:
-        `Issue ${issue.issueCode} escalated to System Admin by Unit Officer. ` +
-        `Category: ${args.escalationCategory}. ` +
-        `Priority: ${args.escalationPriority}.`,
+      description: `Issue ${issue.issueCode} escalated to System Admin by Unit Officer. Category: ${args.escalationCategory}. Priority: ${args.escalationPriority}.`
     });
-
     return { success: true };
-  },
+  }
 });
+export {
+  approveEscalation,
+  changeIssueCategory,
+  escalateIssue,
+  escalateIssueMobile,
+  extendIssueSla,
+  getEscalationAnalytics,
+  getEscalationDetailsByIssueId,
+  getSlaMonitoringIssues,
+  reassignIssueOfficer,
+  rejectEscalation,
+  reviewEscalation
+};

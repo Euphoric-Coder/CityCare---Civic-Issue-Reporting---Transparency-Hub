@@ -31,6 +31,7 @@ import {
   Layers,
   Trophy,
   UserPlus,
+  ClipboardCheck,
 } from "lucide-react";
 import { useQuery, useMutation } from "convex/react";
 import { signOut, useSession } from "next-auth/react";
@@ -45,6 +46,7 @@ import SLAMonitoringDashboard from "./SLAMonitoringDashboard";
 import { BadgeManagementSection } from "./BadgeManagementSystem";
 import SLAAnalyticsDashboard from "./SLAAnalyticsDashboard";
 import AccountProvisioningDashboard from "./AccountProvisioning/AccountProvisioningDashboard";
+import ChecklistTemplatesManager from "../analytics/ChecklistTemplatesManager";
 // import ComprehensiveAuditLog from './ComprehensiveAuditLog';
 
 function displayPercent(value) {
@@ -1749,6 +1751,11 @@ export function AdminDashboard() {
                 <BarChart3 size={20} />,
                 "Trend Intelligence",
               )}
+              {tabBtn(
+                "checklists",
+                <ClipboardCheck size={20} />,
+                "Work Checklists",
+              )}
               {tabBtn("audit", <Shield size={20} />, "Audit")}
             </div>
           </div>
@@ -2395,6 +2402,11 @@ export function AdminDashboard() {
               issues={issues}
               onViewIssue={handleSelectIssue}
             />
+          )}
+
+          {/* Work Checklists Governance tab */}
+          {activeTab === "checklists" && dbUser?._id && (
+            <ChecklistTemplatesManager userId={dbUser._id} role="admin" />
           )}
 
           {/* Audit tab */}
