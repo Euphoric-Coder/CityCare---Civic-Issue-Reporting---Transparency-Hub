@@ -2076,6 +2076,11 @@ function aggregateChecklistAnalytics(params) {
   let naRequestedCount = 0;
   let naApprovedCount = 0;
   let postApprovalAmendmentCount = 0;
+  let itemsRequiringPhotoEvidence = 0;
+  let photoEvidenceSatisfiedCount = 0;
+  let missingMandatoryPhotoItems = 0;
+  let totalItemPhotoAttachments = 0;
+  let evidenceRelatedReworkCount = 0;
   const blockedReasonMap = /* @__PURE__ */ new Map();
   const categoryStats = /* @__PURE__ */ new Map();
   for (const c of nonSuperseded) {
@@ -2102,10 +2107,35 @@ function aggregateChecklistAnalytics(params) {
       blocked: 0
     };
     catEntry.checklistCount += 1;
+    if (c.status === "rework_required") {
+      const rReasons = Array.isArray(issue?.reworkReasons) ? issue.reworkReasons : [];
+      if (rReasons.some((r) => {
+        const low = String(r).toLowerCase();
+        return low.includes("photo") || low.includes("evidence") || low.includes("location");
+      })) {
+        evidenceRelatedReworkCount += 1;
+      }
+    }
     for (const item of c.items ?? []) {
       totalTasks += 1;
       const isNaApproved = item.status === "not_applicable" && item.notApplicableReviewStatus === "approved";
       const isCompleted = item.status === "completed" || isNaApproved;
+      const requiresPhoto = item.evidenceRequirement === "before_photo" || item.evidenceRequirement === "after_photo" || item.evidenceRequirement === "both";
+      const attachedCount = Array.isArray(item.attachments) ? item.attachments.length : (/* @__PURE__ */ new Set([
+        ...item.linkedEvidenceStorageIds ?? [],
+        ...item.linkedBeforeStorageIds ?? [],
+        ...item.linkedAfterStorageIds ?? []
+      ])).size;
+      totalItemPhotoAttachments += attachedCount;
+      if (requiresPhoto) {
+        itemsRequiringPhotoEvidence += 1;
+        const minReq = Math.max(1, Number(item.minPhotos ?? 1));
+        if (attachedCount >= minReq || isNaApproved) {
+          photoEvidenceSatisfiedCount += 1;
+        } else if (item.required) {
+          missingMandatoryPhotoItems += 1;
+        }
+      }
       if (item.required) {
         mandatoryTasks += 1;
         catEntry.mandatory += 1;
@@ -2127,6 +2157,15 @@ function aggregateChecklistAnalytics(params) {
     }
     categoryStats.set(catKey, catEntry);
   }
+  const activeEvidenceRows = (params.checklistEvidenceRows ?? []).filter(
+    (e) => e.status === "active"
+  );
+  const newUploadsCount = activeEvidenceRows.filter((e) => !e.isReusedReference).length;
+  const reusedEvidenceCount = activeEvidenceRows.filter((e) => Boolean(e.isReusedReference)).length;
+  const cameraUploadsCount = activeEvidenceRows.filter((e) => e.evidenceSource === "camera").length;
+  const galleryUploadsCount = activeEvidenceRows.filter((e) => e.evidenceSource === "gallery").length;
+  const evidenceComplianceRate = itemsRequiringPhotoEvidence > 0 ? Math.round(photoEvidenceSatisfiedCount / itemsRequiringPhotoEvidence * 100) : null;
+  const avgPhotosPerChecklist = totalChecklists > 0 ? Math.round(Math.max(totalItemPhotoAttachments, activeEvidenceRows.length) / totalChecklists * 10) / 10 : 0;
   const aiAdoptionRate = totalChecklists > 0 ? Math.round(aiAssistedCount / totalChecklists * 100) : null;
   const mandatoryCompletionRate = mandatoryTasks > 0 ? Math.round(completedMandatoryTasks / mandatoryTasks * 100) : null;
   return {
@@ -2150,7 +2189,17 @@ function aggregateChecklistAnalytics(params) {
       blockedTasksCount,
       naRequestedCount,
       naApprovedCount,
-      postApprovalAmendmentCount
+      postApprovalAmendmentCount,
+      itemsRequiringPhotoEvidence,
+      photoEvidenceSatisfiedCount,
+      evidenceComplianceRate,
+      missingMandatoryPhotoItems,
+      avgPhotosPerChecklist,
+      newUploadsCount,
+      reusedEvidenceCount,
+      cameraUploadsCount,
+      galleryUploadsCount,
+      evidenceRelatedReworkCount
     },
     topBlockedReasons: Array.from(blockedReasonMap.entries()).map(([code, count]) => ({ code, count })).sort((a, b) => b.count - a.count).slice(0, 6),
     categoryBreakdown: Array.from(categoryStats.values()).map((entry) => ({
@@ -2217,9 +2266,23 @@ const getChecklistAnalytics = query({
     const filteredByWindow = window.isAllTime ? checklists : checklists.filter(
       (c) => (c.createdAt ?? 0) >= window.start && (c.createdAt ?? 0) <= window.end
     );
+    const checklistIdSet = new Set(filteredByWindow.map((c) => String(c._id)));
+    let checklistEvidenceRows = [];
+    if (scopedIssues.length <= 200) {
+      const perIssueEv = await Promise.all(
+        scopedIssues.map(
+          (iss) => ctx.db.query("checklistEvidence").withIndex("by_issue", (q) => q.eq("issueId", iss._id)).collect()
+        )
+      );
+      checklistEvidenceRows = perIssueEv.flat().filter((e) => checklistIdSet.has(String(e.checklistId)));
+    } else {
+      const allEv = await ctx.db.query("checklistEvidence").collect();
+      checklistEvidenceRows = allEv.filter((e) => checklistIdSet.has(String(e.checklistId)));
+    }
     return aggregateChecklistAnalytics({
       checklists: filteredByWindow,
-      issueMap
+      issueMap,
+      checklistEvidenceRows
     });
   }
 });

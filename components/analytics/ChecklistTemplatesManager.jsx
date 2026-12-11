@@ -392,7 +392,10 @@ export default function ChecklistTemplatesManager({ userId, role = "city_admin",
                 : "N/A"}
             </div>
             <div className="text-[11px] text-slate-500 mt-0.5">
-              {qa?.completedMandatoryTasks ?? 0}/{qa?.mandatoryTasks ?? 0} mandatory items
+              {qa?.completedMandatoryTasks ?? 0}/{qa?.mandatoryTasks ?? 0} items ·{" "}
+              {qa?.evidenceComplianceRate !== null && qa?.evidenceComplianceRate !== undefined
+                ? `${qa.evidenceComplianceRate}% photo QA`
+                : "photo QA N/A"}
             </div>
           </div>
 
@@ -759,6 +762,25 @@ export default function ChecklistTemplatesManager({ userId, role = "city_admin",
                         </option>
                       ))}
                     </select>
+                    {(item.evidenceRequirement === "before_photo" ||
+                      item.evidenceRequirement === "after_photo" ||
+                      item.evidenceRequirement === "both") && (
+                      <select
+                        value={item.minPhotos || 1}
+                        onChange={(e) =>
+                          setFormItems((prev) =>
+                            prev.map((row, rIdx) =>
+                              rIdx === idx ? { ...row, minPhotos: Number(e.target.value) } : row
+                            )
+                          )
+                        }
+                        className="px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                      >
+                        <option value={1}>Min 1 photo</option>
+                        <option value={2}>Min 2 photos</option>
+                        <option value={3}>Min 3 photos</option>
+                      </select>
+                    )}
                     <label className="inline-flex items-center gap-1 font-semibold">
                       <input
                         type="checkbox"

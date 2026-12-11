@@ -1347,6 +1347,39 @@ export default function SiteVisitAnalyticsDashboard({ role, userId }) {
               </div>
             </div>
           </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-xs">
+            <div className="p-3 rounded-xl bg-teal-50/60 dark:bg-teal-950/20 border border-teal-200/70 dark:border-teal-900/50">
+              <div className="text-slate-500 dark:text-slate-400">Photo Evidence QA</div>
+              <div className="text-base font-black text-teal-600 dark:text-teal-400 mt-0.5">
+                {formatRate(checklistAnalytics.summary?.evidenceComplianceRate)}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">Missing Mandatory Photo</div>
+              <div className="text-base font-black text-amber-600 dark:text-amber-400 mt-0.5">
+                {checklistAnalytics.summary?.missingMandatoryPhotoItems ?? 0}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">Avg Photos / Checklist</div>
+              <div className="text-base font-black text-slate-900 dark:text-white mt-0.5">
+                {checklistAnalytics.summary?.avgPhotosPerChecklist ?? 0}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">New vs Reused Photos</div>
+              <div className="text-base font-black text-blue-600 dark:text-blue-400 mt-0.5">
+                {checklistAnalytics.summary?.newUploadsCount ?? 0} /{" "}
+                {checklistAnalytics.summary?.reusedEvidenceCount ?? 0}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">Evidence Rework</div>
+              <div className="text-base font-black text-rose-600 dark:text-rose-400 mt-0.5">
+                {checklistAnalytics.summary?.evidenceRelatedReworkCount ?? 0}
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

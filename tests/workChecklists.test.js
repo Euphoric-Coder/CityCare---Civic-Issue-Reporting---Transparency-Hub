@@ -183,5 +183,47 @@ describe("CityCare Web Synchronized V2.3 Work Checklists", () => {
     });
     expect(analytics.summary.totalChecklists).toBe(1);
     expect(analytics.summary.postApprovalAmendmentCount).toBe(1);
+    expect(analytics.summary.newUploadsCount).toBe(0);
+    expect(analytics.summary.reusedEvidenceCount).toBe(0);
+  });
+
+  test("validates V2.3.1 evidence upload authorization, GPS check-in enforcement & reuse eligibility parity", async () => {
+    const db = new InMemoryDb();
+    db.seed("users", "uo1", { fullName: "UO1", email: "u1@test.com", role: "unit_officer" });
+    db.seed("unitOfficers", "uo_prof1", { userId: "uo1", fullName: "UO1", city: "BetaCity", department: "water", accountApproved: true, activeIssueIds: [] });
+    db.seed("users", "fo1", { fullName: "FO1", email: "f1@test.com", role: "field_officer" });
+    db.seed("fieldOfficers", "fo_prof1", { userId: "fo1", fullName: "FO1", city: "BetaCity", department: "water", accountApproved: true, assignedIssueIds: [] });
+    const issueId = db.seed("issues", "iss_parity", {
+      issueCode: "WT-2026-231",
+      title: "Hydrant leak repair",
+      description: "Main line leak",
+      category: "water",
+      department: "water",
+      city: "BetaCity",
+      priority: "medium",
+      status: "in_progress",
+      assignedUnitOfficer: "uo1",
+      assignedFieldOfficer: "fo1",
+      workCycle: 1,
+      latitude: 19.0,
+      longitude: 72.8,
+      beforePhotos: [],
+      afterPhotos: [],
+    });
+
+    const ctx = { db, storage: { generateUploadUrl: async () => "https://upload.test/url", getUrl: async (s) => `https://img.test/${s}` } };
+    const draft = await workChecklistsMod.createChecklistFromTemplate._handler(ctx, { userId: "uo1", issueId });
+    const approved = await workChecklistsMod.approveIssueChecklist._handler(ctx, { userId: "uo1", checklistId: draft._id });
+    const afterItem = approved.items.find((i) => i.evidenceRequirement === "after_photo");
+
+    // Without site visit check-in -> rejected
+    await expect(
+      workChecklistsMod.authorizeChecklistEvidenceUpload._handler(ctx, {
+        userId: "fo1",
+        checklistId: approved._id,
+        itemId: afterItem.itemId,
+        evidenceSource: "camera",
+      })
+    ).rejects.toThrow(/Site Check-In Required/);
   });
 });

@@ -26,6 +26,8 @@ const templateItemArgValidator = v.object({
     v.literal("both"),
     v.literal("note")
   ),
+  minPhotos: v.optional(v.number()),
+  photoGuidance: v.optional(v.string()),
   order: v.optional(v.number()),
   source: v.optional(
     v.union(
@@ -103,6 +105,8 @@ function normalizeAndValidateTemplateItems(rawItems, scope) {
       protected: scope === "system" ? Boolean(item.protected) : false,
       startWorkGate: item.phase === "pre_work" ? Boolean(item.startWorkGate) : false,
       evidenceRequirement: item.phase === "pre_work" && item.startWorkGate && item.evidenceRequirement !== "none" ? "note" : item.evidenceRequirement,
+      minPhotos: typeof item.minPhotos === "number" && Number.isFinite(item.minPhotos) ? Math.max(1, Math.min(WORK_CHECKLIST_POLICY.DEFAULT_MAX_PHOTOS_PER_ITEM, Math.round(item.minPhotos))) : void 0,
+      photoGuidance: item.photoGuidance ? sanitizeItemText(item.photoGuidance, 140) : void 0,
       order: idx + 1,
       source: scope === "system" ? "system_template" : "city_template",
       rationale: item.rationale ? sanitizeItemText(item.rationale, WORK_CHECKLIST_POLICY.MAX_RATIONALE_LENGTH) : void 0

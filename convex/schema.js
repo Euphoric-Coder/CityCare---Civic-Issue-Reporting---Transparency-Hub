@@ -57,6 +57,30 @@ const checklistItemStatusValidator = v.union(
   v.literal("blocked"),
   v.literal("not_applicable")
 );
+const checklistEvidenceSourceValidator = v.union(
+  v.literal("camera"),
+  v.literal("gallery"),
+  v.literal("existing_verification"),
+  v.literal("existing_checklist"),
+  v.literal("rework_carry_forward")
+);
+const checklistEvidenceClassValidator = v.union(
+  v.literal("before"),
+  v.literal("after"),
+  v.literal("checklist")
+);
+const checklistAttachmentMetaValidator = v.object({
+  attachmentId: v.string(),
+  storageId: v.string(),
+  evidenceType: checklistEvidenceClassValidator,
+  evidenceSource: checklistEvidenceSourceValidator,
+  visitId: v.optional(v.string()),
+  caption: v.optional(v.string()),
+  uploadedAt: v.number(),
+  attachedAt: v.number(),
+  reusedFromCycle: v.optional(v.number()),
+  isReusedReference: v.optional(v.boolean())
+});
 const checklistTemplateItemValidator = v.object({
   itemKey: v.string(),
   title: v.string(),
@@ -66,6 +90,8 @@ const checklistTemplateItemValidator = v.object({
   protected: v.boolean(),
   startWorkGate: v.optional(v.boolean()),
   evidenceRequirement: checklistEvidenceRequirementValidator,
+  minPhotos: v.optional(v.number()),
+  photoGuidance: v.optional(v.string()),
   order: v.number(),
   source: v.optional(checklistItemSourceValidator),
   rationale: v.optional(v.string())
@@ -79,6 +105,8 @@ const issueChecklistItemValidator = v.object({
   protected: v.boolean(),
   startWorkGate: v.optional(v.boolean()),
   evidenceRequirement: checklistEvidenceRequirementValidator,
+  minPhotos: v.optional(v.number()),
+  photoGuidance: v.optional(v.string()),
   source: checklistItemSourceValidator,
   aiConfidence: v.optional(v.number()),
   aiRationale: v.optional(v.string()),
@@ -104,6 +132,7 @@ const issueChecklistItemValidator = v.object({
   linkedEvidenceStorageIds: v.optional(v.array(v.string())),
   linkedBeforeStorageIds: v.optional(v.array(v.string())),
   linkedAfterStorageIds: v.optional(v.array(v.string())),
+  attachments: v.optional(v.array(checklistAttachmentMetaValidator)),
   addedPostApproval: v.optional(v.boolean()),
   addedBy: v.optional(v.string()),
   addedAt: v.optional(v.number())
@@ -360,6 +389,24 @@ var schema_default = defineSchema({
         longitude: v.number()
       })
     ),
+    verificationEvidenceProvenance: v.optional(
+      v.array(
+        v.object({
+          storageId: v.id("_storage"),
+          role: v.union(v.literal("before"), v.literal("after")),
+          evidenceSource: checklistEvidenceSourceValidator,
+          workCycle: v.number(),
+          checklistItemId: v.optional(v.string()),
+          checklistItemTitle: v.optional(v.string()),
+          visitId: v.optional(v.id("fieldVisits")),
+          caption: v.optional(v.string()),
+          uploadedAt: v.optional(v.number()),
+          selectedAt: v.number(),
+          isReusedReference: v.optional(v.boolean()),
+          reusedFromCycle: v.optional(v.number())
+        })
+      )
+    ),
     notes: v.optional(v.string()),
     // Workflow
     status: v.string(),
@@ -383,6 +430,10 @@ var schema_default = defineSchema({
             longitude: v.number()
           })
         ),
+        beforeSource: v.optional(checklistEvidenceSourceValidator),
+        afterSource: v.optional(checklistEvidenceSourceValidator),
+        beforeChecklistItemId: v.optional(v.string()),
+        afterChecklistItemId: v.optional(v.string()),
         updatedAt: v.number()
       })
     ),
@@ -636,7 +687,19 @@ var schema_default = defineSchema({
     fieldOfficerId: v.id("fieldOfficers"),
     fieldOfficerUserId: v.id("users"),
     workCycle: v.number(),
-    evidenceType: v.union(v.literal("before"), v.literal("after")),
+    evidenceScope: v.optional(
+      v.union(v.literal("field_verification"), v.literal("checklist_item"))
+    ),
+    evidenceType: checklistEvidenceClassValidator,
+    evidenceSource: v.optional(checklistEvidenceSourceValidator),
+    checklistId: v.optional(v.id("issueChecklists")),
+    checklistRevision: v.optional(v.number()),
+    checklistItemId: v.optional(v.string()),
+    caption: v.optional(v.string()),
+    contentType: v.optional(v.string()),
+    fileSizeBytes: v.optional(v.number()),
+    isReusedReference: v.optional(v.boolean()),
+    reusedFromEvidenceId: v.optional(v.id("issueEvidence")),
     storageId: v.optional(v.id("_storage")),
     uploadStatus: v.union(
       v.literal("authorized"),
@@ -648,7 +711,31 @@ var schema_default = defineSchema({
     attachedAt: v.optional(v.number()),
     expiresAt: v.number(),
     retryCount: v.number()
-  }).index("by_issue", ["issueId"]).index("by_visit", ["visitId"]).index("by_storage", ["storageId"]).index("by_issue_cycle", ["issueId", "workCycle"]),
+  }).index("by_issue", ["issueId"]).index("by_visit", ["visitId"]).index("by_storage", ["storageId"]).index("by_issue_cycle", ["issueId", "workCycle"]).index("by_checklist_item", ["checklistId", "checklistItemId"]),
+  checklistEvidence: defineTable({
+    issueId: v.id("issues"),
+    checklistId: v.id("issueChecklists"),
+    checklistItemId: v.string(),
+    checklistRevision: v.number(),
+    workCycle: v.number(),
+    fieldOfficerId: v.id("fieldOfficers"),
+    fieldOfficerUserId: v.id("users"),
+    visitId: v.id("fieldVisits"),
+    storageId: v.id("_storage"),
+    sourceEvidenceId: v.optional(v.id("issueEvidence")),
+    evidenceSource: checklistEvidenceSourceValidator,
+    evidenceType: checklistEvidenceClassValidator,
+    caption: v.optional(v.string()),
+    contentType: v.optional(v.string()),
+    fileSizeBytes: v.optional(v.number()),
+    isReusedReference: v.optional(v.boolean()),
+    reusedFromCycle: v.optional(v.number()),
+    uploadedAt: v.number(),
+    attachedAt: v.number(),
+    status: v.union(v.literal("active"), v.literal("removed"), v.literal("superseded")),
+    removedAt: v.optional(v.number()),
+    removedBy: v.optional(v.id("users"))
+  }).index("by_issue", ["issueId"]).index("by_checklist", ["checklistId"]).index("by_checklist_item", ["checklistId", "checklistItemId"]).index("by_storage", ["storageId"]).index("by_issue_cycle", ["issueId", "workCycle"]),
   notifications: defineTable({
     userId: v.string(),
     issueId: v.optional(v.id("issues")),
@@ -898,6 +985,7 @@ var schema_default = defineSchema({
   issueChecklists: defineTable({
     issueId: v.id("issues"),
     workCycle: v.number(),
+    revision: v.optional(v.number()),
     category: v.string(),
     subCategory: v.optional(v.string()),
     templateId: v.optional(v.id("checklistTemplates")),
