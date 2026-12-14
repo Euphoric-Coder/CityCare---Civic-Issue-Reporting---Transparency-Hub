@@ -16,7 +16,15 @@ const WORK_CHECKLIST_POLICY = {
   REQUIRES_MANDATORY_COMPLETION_FOR_SUBMISSION: true,
   ALLOW_POST_APPROVAL_AMENDMENT: true,
   DEFAULT_MAX_PHOTOS_PER_ITEM: 5,
+  MAX_VERIFICATION_BEFORE_PHOTOS: 10,
+  MAX_VERIFICATION_AFTER_PHOTOS: 10,
+  MAX_CONSECUTIVE_CAMERA_CAPTURES: 10,
+  MAX_BATCH_EVIDENCE_SELECTION: 10,
+  MAX_CONCURRENT_EVIDENCE_UPLOADS: 2,
+  EVIDENCE_LIBRARY_DEFAULT_LIMIT: 50,
   MAX_EVIDENCE_CAPTION_LENGTH: 160,
+  MIN_EVIDENCE_COMMENT_LENGTH: 2,
+  MAX_EVIDENCE_COMMENT_LENGTH: 600,
   MAX_EVIDENCE_FILE_SIZE_BYTES: 8 * 1024 * 1024,
   ALLOWED_EVIDENCE_MIME_TYPES: [
     "image/jpeg",
@@ -26,6 +34,40 @@ const WORK_CHECKLIST_POLICY = {
     "image/heic",
     "image/heif"
   ]
+};
+const EVIDENCE_ADVISORY_STATUS_META = {
+  not_reviewed: {
+    value: "not_reviewed",
+    label: "Not Reviewed",
+    shortLabel: "Not Reviewed",
+    color: "#64748B",
+    bgLight: "#F1F5F9",
+    bgDark: "rgba(100,116,139,0.2)"
+  },
+  reviewed: {
+    value: "reviewed",
+    label: "Reviewed",
+    shortLabel: "Reviewed",
+    color: "#10B981",
+    bgLight: "#D1FAE5",
+    bgDark: "rgba(16,185,129,0.2)"
+  },
+  clarification_requested: {
+    value: "clarification_requested",
+    label: "Clarification Requested",
+    shortLabel: "Clarification",
+    color: "#F59E0B",
+    bgLight: "#FEF3C7",
+    bgDark: "rgba(245,158,11,0.2)"
+  },
+  additional_evidence_requested: {
+    value: "additional_evidence_requested",
+    label: "Additional Evidence Requested",
+    shortLabel: "More Evidence",
+    color: "#EF4444",
+    bgLight: "#FEE2E2",
+    bgDark: "rgba(239,68,68,0.2)"
+  }
 };
 const CHECKLIST_PHASES = [
   { value: "pre_work", label: "Pre-Work & Safety", shortLabel: "Pre-Work" },
@@ -722,7 +764,7 @@ function doesItemHaveRequiredEvidence(item, issueBeforeIds, issueAfterIds) {
 }
 function validateEvidenceReuseEligibility(params) {
   const { candidate, targetIssueId, targetWorkCycle, isReworkCycle } = params;
-  const maxPhotos = params.maxPhotos ?? WORK_CHECKLIST_POLICY.DEFAULT_MAX_PHOTOS_PER_ITEM;
+  const maxPhotos = params.maxPhotos ?? (params.targetUsage === "checklist_item" ? WORK_CHECKLIST_POLICY.DEFAULT_MAX_PHOTOS_PER_ITEM : params.targetUsage === "verification_before" ? WORK_CHECKLIST_POLICY.MAX_VERIFICATION_BEFORE_PHOTOS : WORK_CHECKLIST_POLICY.MAX_VERIFICATION_AFTER_PHOTOS);
   if (String(candidate.issueId) !== String(targetIssueId)) {
     return { eligible: false, reason: "Photograph belongs to a different issue." };
   }
@@ -1050,6 +1092,7 @@ export {
   CHECKLIST_CATEGORY_NAMES,
   CHECKLIST_NA_REASON_CODES,
   CHECKLIST_PHASES,
+  EVIDENCE_ADVISORY_STATUS_META,
   INCOMPLETE_CHECKOUT_OUTCOMES,
   NON_BLOCKING_ISSUE_STATUSES,
   WORK_CHECKLIST_POLICY,
