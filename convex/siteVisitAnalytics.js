@@ -2298,5 +2298,7 @@ export {
   getSystemSiteVisitAnalytics,
   getUnitOfficerVisitAnalytics,
   normalizeDepartmentKey,
-  resolveAnalyticsDateWindow
+  resolveAnalyticsDateWindow,
+  resolveAuthenticatedCityAdmin,
+  resolveAuthenticatedSystemAdmin
 };

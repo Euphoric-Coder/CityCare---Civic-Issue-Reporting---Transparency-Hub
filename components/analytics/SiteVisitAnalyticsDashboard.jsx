@@ -153,6 +153,18 @@ export default function SiteVisitAnalyticsDashboard({ role, userId }) {
     return Number.isInteger(n) && n >= 1 ? n : undefined;
   }, [workCycleInput]);
 
+  const planningAnalytics = useQuery(
+    api.workPlans.getFieldOfficerPlanningAnalytics,
+    userId
+      ? {
+          requesterUserId: userId,
+          city: isSystemAdmin && selectedCity !== "all" ? selectedCity : undefined,
+          period: period === "custom" ? "30d" : period,
+          timezoneOffsetMinutes: tzOffset,
+        }
+      : "skip"
+  );
+
   const checklistAnalytics = useQuery(
     api.siteVisitAnalytics.getChecklistAnalytics,
     userId
@@ -1380,6 +1392,76 @@ export default function SiteVisitAnalyticsDashboard({ role, userId }) {
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* V2.4 Smart Field Task Planning & Operational Efficiency Panel */}
+      {planningAnalytics && (
+        <div className="rounded-2xl border border-emerald-200/80 dark:border-emerald-900/60 bg-white dark:bg-slate-900 p-5 shadow-sm mb-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 text-xs font-black">
+                V2.4
+              </span>
+              <div>
+                <h3 className="text-sm font-black text-slate-900 dark:text-white">
+                  Field Task Planning &amp; Operational Efficiency
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Daily work plan adoption, estimated route distance, capacity &amp; SLA-risk workload
+                </p>
+              </div>
+            </div>
+            <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
+              {planningAnalytics.summary?.planCount ?? 0} Plans Tracked
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs mb-3">
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">Plan Adoption</div>
+              <div className="text-base font-black text-emerald-600 dark:text-emerald-400 mt-0.5">
+                {formatRate(planningAnalytics.summary?.planAdoptionRate)}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">Task Completion</div>
+              <div className="text-base font-black text-slate-900 dark:text-white mt-0.5">
+                {formatRate(planningAnalytics.summary?.planCompletionRate)}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">Priority Adherence</div>
+              <div className="text-base font-black text-teal-600 dark:text-teal-400 mt-0.5">
+                {formatRate(planningAnalytics.summary?.priorityAdherenceRate)}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">Avg Est. Travel</div>
+              <div className="text-base font-black text-blue-600 dark:text-blue-400 mt-0.5">
+                {((planningAnalytics.summary?.avgEstimatedTravelMeters ?? 0) / 1000).toFixed(1)} km
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">Deferred Tasks</div>
+              <div className="text-base font-black text-amber-600 dark:text-amber-400 mt-0.5">
+                {planningAnalytics.summary?.totalDeferredTasks ?? 0}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">SLA-Risk Tasks</div>
+              <div className="text-base font-black text-rose-600 dark:text-rose-400 mt-0.5">
+                {planningAnalytics.summary?.totalSlaRiskTasks ?? 0}
+              </div>
+            </div>
+          </div>
+
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Completed planned field tasks ({planningAnalytics.summary?.totalCompletedPlannedTasks ?? 0} /{" "}
+            {planningAnalytics.summary?.totalPlannedTasks ?? 0}) are tracked separately from official Unit Officer resolutions (
+            {planningAnalytics.summary?.totalOfficiallyResolvedFromPlans ?? 0}).{" "}
+            {planningAnalytics.disclaimer}
+          </p>
         </div>
       )}
 

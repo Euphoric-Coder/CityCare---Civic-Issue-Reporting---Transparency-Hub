@@ -1,7 +1,7 @@
 import { requireApprovedUnitOfficer } from "./officerAuth";
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
-import { awardCitizenPoints, checkAndAwardCitizenBadges } from "../lib/gamificationAwards";
+import { awardCitizenPoints, checkAndAwardCitizenBadges } from "@/lib/gamificationAwards";
 import { auditIssueActionMobile } from "./mobileAuditLogger";
 import { autoCloseActiveVisitForIssue, resolveIssueWorkCycle } from "./fieldVisits";
 import {
@@ -10,6 +10,7 @@ import {
   markChecklistVerified,
   supersedeChecklistsForIssue
 } from "./workChecklists";
+import { flagOfficerWorkPlanNeedsReview } from "./workPlans";
 const getUnitOfficerByUserId = query({
   args: { userId: v.id("users") },
   handler: async (ctx, args) => {
@@ -754,6 +755,19 @@ We are very sorry for the inconvenience caused due to the delay in handling the 
       reason: args.reassignmentReason ?? args.reassignmentComment ?? (args.isReassign ? "Field Officer reassigned" : "Field Officer assigned"),
       description: `Field Officer ${fieldOfficer.fullName} ${args.isReassign ? "reassigned to" : "assigned to"} issue ${issue.issueCode}.`
     });
+    const isHighOrCritical = String(issue.priority ?? "").toLowerCase() === "critical" || String(issue.priority ?? "").toLowerCase() === "high" || Boolean(issue.slaBreached);
+    await flagOfficerWorkPlanNeedsReview(ctx, {
+      fieldOfficerUserId: fieldOfficer.userId,
+      issueId: args.issueId,
+      reasonMessage: isHighOrCritical ? "New high-priority issue assigned. Review your updated work plan." : `New issue #${issue.issueCode} assigned. Review your updated work plan.`
+    });
+    if (args.isReassign && issue.assignedFieldOfficer && issue.assignedFieldOfficer !== fieldOfficer.userId) {
+      await flagOfficerWorkPlanNeedsReview(ctx, {
+        fieldOfficerUserId: issue.assignedFieldOfficer,
+        issueId: args.issueId,
+        reasonMessage: `Issue #${issue.issueCode} reassigned. Review your updated work plan.`
+      });
+    }
     return {
       success: true,
       assignedFieldOfficerUserId: fieldOfficer.userId,
@@ -965,6 +979,13 @@ We sincerely apologize for any inconvenience caused due to delay in the resoluti
       reason: args.note,
       description: `Rework requested by Unit Officer for issue ${issue.issueCode}.`
     });
+    if (issue.assignedFieldOfficer) {
+      await flagOfficerWorkPlanNeedsReview(ctx, {
+        fieldOfficerUserId: issue.assignedFieldOfficer,
+        issueId: args.issueId,
+        reasonMessage: `Rework requested on #${issue.issueCode}. Review your updated work plan.`
+      });
+    }
     return { success: true };
   }
 });
@@ -1067,6 +1088,13 @@ We sincerely apologize for any inconvenience caused due to delay in the resoluti
       reason: args.reason,
       description: `SLA deadline extended for issue ${issue.issueCode}. Note: ${args.comment}`
     });
+    if (issue.assignedFieldOfficer) {
+      await flagOfficerWorkPlanNeedsReview(ctx, {
+        fieldOfficerUserId: issue.assignedFieldOfficer,
+        issueId: args.issueId,
+        reasonMessage: `SLA deadline updated for #${issue.issueCode}. Review your updated work plan.`
+      });
+    }
     return { success: true };
   }
 });

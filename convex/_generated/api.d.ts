@@ -37,9 +37,15 @@ import type * as issuesMedia from "../issuesMedia.js";
 import type * as lib_auditLogger from "../lib/auditLogger.js";
 import type * as lib_checklistConfig from "../lib/checklistConfig.js";
 import type * as lib_cityIssueAnalytics from "../lib/cityIssueAnalytics.js";
+import type * as lib_location from "../lib/location.js";
 import type * as lib_officerPerformanceCalculations from "../lib/officerPerformanceCalculations.js";
 import type * as lib_provisioningEmails from "../lib/provisioningEmails.js";
+import type * as lib_routeOptimization from "../lib/routeOptimization.js";
 import type * as lib_siteVisitConfig from "../lib/siteVisitConfig.js";
+import type * as lib_taskPlanningUtils from "../lib/taskPlanningUtils.js";
+import type * as lib_taskPriorityConfig from "../lib/taskPriorityConfig.js";
+import type * as lib_taskPriorityEngine from "../lib/taskPriorityEngine.js";
+import type * as lib_workDurationEstimator from "../lib/workDurationEstimator.js";
 import type * as messages from "../messages.js";
 import type * as mobileAuditLogger from "../mobileAuditLogger.js";
 import type * as notifications from "../notifications.js";
@@ -59,6 +65,8 @@ import type * as unitOfficers from "../unitOfficers.js";
 import type * as users from "../users.js";
 import type * as workChecklistAi from "../workChecklistAi.js";
 import type * as workChecklists from "../workChecklists.js";
+import type * as workPlans from "../workPlans.js";
+import type * as workPlansActions from "../workPlansActions.js";
 
 import type {
   ApiFromModules,
@@ -96,9 +104,15 @@ declare const fullApi: ApiFromModules<{
   "lib/auditLogger": typeof lib_auditLogger;
   "lib/checklistConfig": typeof lib_checklistConfig;
   "lib/cityIssueAnalytics": typeof lib_cityIssueAnalytics;
+  "lib/location": typeof lib_location;
   "lib/officerPerformanceCalculations": typeof lib_officerPerformanceCalculations;
   "lib/provisioningEmails": typeof lib_provisioningEmails;
+  "lib/routeOptimization": typeof lib_routeOptimization;
   "lib/siteVisitConfig": typeof lib_siteVisitConfig;
+  "lib/taskPlanningUtils": typeof lib_taskPlanningUtils;
+  "lib/taskPriorityConfig": typeof lib_taskPriorityConfig;
+  "lib/taskPriorityEngine": typeof lib_taskPriorityEngine;
+  "lib/workDurationEstimator": typeof lib_workDurationEstimator;
   messages: typeof messages;
   mobileAuditLogger: typeof mobileAuditLogger;
   notifications: typeof notifications;
@@ -118,6 +132,8 @@ declare const fullApi: ApiFromModules<{
   users: typeof users;
   workChecklistAi: typeof workChecklistAi;
   workChecklists: typeof workChecklists;
+  workPlans: typeof workPlans;
+  workPlansActions: typeof workPlansActions;
 }>;
 
 /**
