@@ -25,6 +25,7 @@ import {
   resolveAuthenticatedUser,
   resolveIssueWorkCycle
 } from "./fieldVisits";
+import { computeIssueResourceReadinessSummary } from "./resources";
 import { resolveEffectiveTemplateForIssue } from "./checklistTemplates";
 import { auditIssueActionMobile } from "./mobileAuditLogger";
 const checklistItemInputValidator = v.object({
@@ -213,7 +214,10 @@ const getIssueChecklist = query({
     const viewer = await authorizeChecklistViewer(ctx, args.userId, issue);
     const workCycle = Math.max(1, Number(args.workCycle ?? resolveIssueWorkCycle(issue)));
     const checklist = await resolveActiveIssueChecklist(ctx, issue._id, workCycle);
-    const { compliance } = await evaluateIssueChecklistCompliance(ctx, { issue });
+    const [{ compliance }, resourceReadiness] = await Promise.all([
+      evaluateIssueChecklistCompliance(ctx, { issue }),
+      computeIssueResourceReadinessSummary(ctx, issue._id, workCycle)
+    ]);
     const templateInfo = viewer.role === "unit_officer" || viewer.role === "admin" || viewer.role === "city_admin" ? await resolveEffectiveTemplateForIssue(ctx, {
       category: issue.category,
       subCategory: extractIssueSubCategory(issue),
@@ -282,6 +286,7 @@ const getIssueChecklist = query({
       reworkNote: issue.reworkNote ?? null,
       reworkReasons: issue.reworkReasons ?? [],
       advisoryReview: issue.checklistAdvisoryReview ?? null,
+      resourceReadiness,
       blockedReasonCodes: CHECKLIST_BLOCKED_REASON_CODES,
       naReasonCodes: CHECKLIST_NA_REASON_CODES
     };

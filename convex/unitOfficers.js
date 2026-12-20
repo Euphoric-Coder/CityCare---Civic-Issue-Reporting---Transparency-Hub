@@ -11,6 +11,10 @@ import {
   supersedeChecklistsForIssue
 } from "./workChecklists";
 import { flagOfficerWorkPlanNeedsReview } from "./workPlans";
+import {
+  handleIssueCancelledResourceRelease,
+  handleIssueReassignmentResources
+} from "./resources";
 const getUnitOfficerByUserId = query({
   args: { userId: v.id("users") },
   handler: async (ctx, args) => {
@@ -361,6 +365,13 @@ const rejectIssue = mutation({
       performerRole: "unit_officer"
     });
     await supersedeChecklistsForIssue(ctx, args.issueId, "Issue rejected by Unit Officer");
+    await handleIssueCancelledResourceRelease(
+      ctx,
+      issue,
+      args.rejectedBy,
+      "unit_officer",
+      args.reason || "Issue rejected by Unit Officer"
+    );
     if (args.status === "reopened") {
       await ctx.db.insert("issueUpdates", {
         issueId: args.issueId,
@@ -620,6 +631,14 @@ The issue was reassigned due to SLA non-adherence.` : ""}`,
         performedByUserId: args.assignedBy,
         performerRole: "unit_officer"
       });
+      await handleIssueReassignmentResources(
+        ctx,
+        issue,
+        previousFOId || issue.assignedFieldOfficer,
+        fieldOfficer.userId,
+        args.assignedBy,
+        "unit_officer"
+      );
       if (checklistGate.checklist && checklistGate.compliance.approved) {
         const clonedItems = (checklistGate.checklist.items ?? []).map((item, idx) => ({
           ...item,
@@ -1161,6 +1180,13 @@ const rejectDuplicateIssues = mutation({
         performedByUserId: args.rejectedBy,
         performerRole: "unit_officer"
       });
+      await handleIssueCancelledResourceRelease(
+        ctx,
+        issue,
+        args.rejectedBy,
+        "unit_officer",
+        rejectionReason
+      );
       await ctx.db.insert("issueUpdates", {
         issueId,
         status: "rejected",
@@ -1356,6 +1382,13 @@ const closeIssue = mutation({
       performedByUserId: args.userId,
       performerRole: "unit_officer"
     });
+    await handleIssueCancelledResourceRelease(
+      ctx,
+      issue,
+      args.userId,
+      "unit_officer",
+      args.closeReason || "Issue closed by Unit Officer"
+    );
     await ctx.db.insert("issueUpdates", {
       issueId: args.issueId,
       status: "closed",

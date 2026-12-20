@@ -6,6 +6,7 @@ import {
   handleIssueReworkChecklistTransition,
   supersedeChecklistsForIssue
 } from "./workChecklists";
+import { handleIssueReassignmentResources } from "./resources";
 async function resolveAdminUserId(ctx, adminUserIdStr) {
   if (!adminUserIdStr) {
     throw new Error("System Admin authentication is required.");
@@ -1239,6 +1240,14 @@ const adminReassignIssue = mutation({
           args.issueId,
           "Field Officer reassigned by System Admin",
           resolveIssueWorkCycle(issue)
+        );
+        await handleIssueReassignmentResources(
+          ctx,
+          issue,
+          oldOfficerUserId,
+          args.newOfficerUserId,
+          adminDbId,
+          "admin"
         );
         await ctx.db.patch(args.issueId, {
           activeChecklistId: void 0,

@@ -32,6 +32,7 @@ import {
   Trophy,
   UserPlus,
   ClipboardCheck,
+  Package,
 } from "lucide-react";
 import { useQuery, useMutation } from "convex/react";
 import { signOut, useSession } from "next-auth/react";
@@ -47,6 +48,7 @@ import { BadgeManagementSection } from "./BadgeManagementSystem";
 import SLAAnalyticsDashboard from "./SLAAnalyticsDashboard";
 import AccountProvisioningDashboard from "./AccountProvisioning/AccountProvisioningDashboard";
 import ChecklistTemplatesManager from "../analytics/ChecklistTemplatesManager";
+import ResourceAnalyticsSection from "../analytics/ResourceAnalyticsSection";
 // import ComprehensiveAuditLog from './ComprehensiveAuditLog';
 
 function displayPercent(value) {
@@ -1756,6 +1758,7 @@ export function AdminDashboard() {
                 <ClipboardCheck size={20} />,
                 "Work Checklists",
               )}
+              {tabBtn("resources", <Package size={20} />, "Resource Analytics")}
               {tabBtn("audit", <Shield size={20} />, "Audit")}
             </div>
           </div>
@@ -2407,6 +2410,11 @@ export function AdminDashboard() {
           {/* Work Checklists Governance tab */}
           {activeTab === "checklists" && dbUser?._id && (
             <ChecklistTemplatesManager userId={dbUser._id} role="admin" />
+          )}
+
+          {/* System-Wide Resource Oversight Analytics tab */}
+          {activeTab === "resources" && dbUser?._id && (
+            <ResourceAnalyticsSection userId={dbUser._id} role="admin" />
           )}
 
           {/* Audit tab */}

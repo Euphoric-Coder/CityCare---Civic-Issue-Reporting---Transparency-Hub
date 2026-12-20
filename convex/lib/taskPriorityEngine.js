@@ -174,6 +174,16 @@ function detectBlockedCandidate(candidate) {
       blockedReason: "Mandatory checklist step marked as blocked."
     };
   }
+  if (candidate.isConfirmedResourceBlocker) {
+    const prio = normalizeIssuePriorityKey(candidate.priority);
+    const isUrgentEmergency = prio === "critical" || Boolean(candidate.slaBreached);
+    if (!isUrgentEmergency) {
+      return {
+        isBlocked: true,
+        blockedReason: candidate.resourceBlockerReason || "Essential material or equipment shortage confirmed."
+      };
+    }
+  }
   return { isBlocked: false, blockedReason: null };
 }
 function buildRecommendationReasons(params) {
@@ -181,6 +191,9 @@ function buildRecommendationReasons(params) {
   if (params.isBlocked && params.blockedReason) {
     reasons.push(params.blockedReason);
     return reasons;
+  }
+  if (params.candidate.isConfirmedResourceBlocker && params.candidate.resourceBlockerReason) {
+    reasons.push(`Resource alert (escalated): ${params.candidate.resourceBlockerReason}`);
   }
   if (params.candidate.hasActiveVisit) {
     reasons.push("Active checked-in site visit in progress");

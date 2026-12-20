@@ -12,6 +12,7 @@ import CityAdminPublicModeration from "../city-admin/public-moderation/CityAdmin
 import CityAdminCitizenRewards from "../city-admin/rewards/CityAdminCitizenRewards";
 import CityAdminDepartments from "../city-admin/departments/CityAdminDepartments";
 import ChecklistTemplatesManager from "../analytics/ChecklistTemplatesManager";
+import CityAdminResourceManagement from "../city-admin/resources/CityAdminResourceManagement";
 import {
   LayoutDashboard,
   AlertTriangle,
@@ -65,6 +66,7 @@ import {
   User,
   CheckSquare,
   Info,
+  Package,
   Star,
 } from "lucide-react";
 import CityAdminAuditLogs from "../city-admin/audit/CityAdminAuditLogs";
@@ -559,6 +561,12 @@ export default function CityAdminDashboard() {
             label: "Work Checklists",
             icon: ClipboardCheck,
             gradient: "from-teal-500 to-emerald-600",
+          },
+          {
+            id: "resources",
+            label: "Resources & Inventory",
+            icon: Package,
+            gradient: "from-emerald-500 to-cyan-600",
           },
           {
             id: "audit",
@@ -1914,6 +1922,12 @@ export default function CityAdminDashboard() {
                   <ChecklistTemplatesManager
                     userId={dbUser._id}
                     role="city_admin"
+                    city={cityAdminProfile?.city ?? overviewData?.scope?.city}
+                  />
+                )}
+                {activeTab === "resources" && dbUser?._id && (
+                  <CityAdminResourceManagement
+                    cityAdminUserId={dbUser._id}
                     city={cityAdminProfile?.city ?? overviewData?.scope?.city}
                   />
                 )}

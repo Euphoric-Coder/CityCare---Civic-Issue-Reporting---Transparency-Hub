@@ -3,6 +3,7 @@ import { v } from "convex/values";
 import { auditIssueActionMobile } from "./mobileAuditLogger";
 import { autoCloseActiveVisitForIssue, resolveIssueWorkCycle } from "./fieldVisits";
 import { supersedeChecklistsForIssue } from "./workChecklists";
+import { handleIssueReassignmentResources } from "./resources";
 async function resolveAdminUserId(ctx, adminUserIdStr) {
   if (adminUserIdStr) {
     try {
@@ -540,6 +541,14 @@ const reassignIssueOfficer = mutation({
           args.issueId,
           "Field Officer reassigned during escalation handling",
           resolveIssueWorkCycle(issue)
+        );
+        await handleIssueReassignmentResources(
+          ctx,
+          issue,
+          oldFo,
+          profile.userId,
+          adminDbId,
+          "admin"
         );
         await ctx.db.patch(args.issueId, {
           activeChecklistId: void 0,

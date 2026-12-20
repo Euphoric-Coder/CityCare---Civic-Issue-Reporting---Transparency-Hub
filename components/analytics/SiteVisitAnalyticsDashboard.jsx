@@ -25,6 +25,7 @@ import {
   Users,
   Wrench,
 } from "lucide-react";
+import ResourceAnalyticsSection from "./ResourceAnalyticsSection";
 
 const PERIOD_OPTIONS = [
   { key: "7d", label: "Last 7 Days" },
@@ -1462,6 +1463,13 @@ export default function SiteVisitAnalyticsDashboard({ role, userId }) {
             {planningAnalytics.summary?.totalOfficiallyResolvedFromPlans ?? 0}).{" "}
             {planningAnalytics.disclaimer}
           </p>
+        </div>
+      )}
+
+      {/* V2.5 Municipal Resource & Inventory Analytics */}
+      {userId && (
+        <div className="mb-6">
+          <ResourceAnalyticsSection userId={userId} role={role} />
         </div>
       )}
 

@@ -5,6 +5,7 @@ import {
   resolveApprovedUnitOfficer,
   resolveIssueWorkCycle
 } from "./fieldVisits";
+import { computeIssueResourceReadinessSummary } from "./resources";
 import { createAuditLog } from "./mobileAuditLogger";
 import {
   resolveAnalyticsDateWindow,
@@ -148,6 +149,7 @@ async function collectFieldOfficerPlanningContext(ctx, fieldOfficer, nowMs, time
   const completedTodayCandidates = [];
   const liveIssueMap = /* @__PURE__ */ new Map();
   const checklistSummaryByIssueId = /* @__PURE__ */ new Map();
+  const resourceReadinessByIssueId = /* @__PURE__ */ new Map();
   for (const issue of assignedIssues) {
     if (!issue) continue;
     const statusKey = normalizeIssueStatusKey(issue.status);
@@ -207,6 +209,8 @@ async function collectFieldOfficerPlanningContext(ctx, fieldOfficer, nowMs, time
       missingEvidenceCount: checklistMissingEvidenceCount,
       hasBlockedItem: hasBlockedChecklistItem
     });
+    const resReadiness = await computeIssueResourceReadinessSummary(ctx, issue._id, workCycle);
+    resourceReadinessByIssueId.set(String(issue._id), resReadiness);
     const catKey = normalizeCategoryBaselineKey(issue.category);
     const candidateInput = {
       issueId: String(issue._id),
@@ -248,7 +252,11 @@ async function collectFieldOfficerPlanningContext(ctx, fieldOfficer, nowMs, time
       reworkNote: issue.reworkNote ?? null,
       lastReworkRequestedAt: issue.lastReworkRequestedAt ?? null,
       submittedTodayAt: completedWorkVisitToday?.checkOutTime ?? null,
-      resolvedAt: issue.resolvedAt ?? null
+      resolvedAt: issue.resolvedAt ?? null,
+      resourceReadinessStatus: resReadiness.status,
+      resourceReadinessLabel: resReadiness.label,
+      isConfirmedResourceBlocker: resReadiness.isConfirmedBlocker,
+      resourceBlockerReason: resReadiness.blockerReason
     };
     if (isPendingVerification || isResolvedToday) {
       completedTodayCandidates.push(candidateInput);
@@ -263,7 +271,8 @@ async function collectFieldOfficerPlanningContext(ctx, fieldOfficer, nowMs, time
     actionableCandidates,
     completedTodayCandidates,
     liveIssueMap,
-    checklistSummaryByIssueId
+    checklistSummaryByIssueId,
+    resourceReadinessByIssueId
   };
 }
 function recomputeActiveStopMetrics(params) {
@@ -559,7 +568,7 @@ function buildOrderedPlanPayload(params) {
     capacityOverflowMinutes
   };
 }
-function hydratePlanTasksWithLiveIssues(orderedTasks, liveIssueMap, checklistSummaryByIssueId, activeVisit, startOfDayMs) {
+function hydratePlanTasksWithLiveIssues(orderedTasks, liveIssueMap, checklistSummaryByIssueId, activeVisit, startOfDayMs, resourceReadinessByIssueId) {
   const driftReasons = [];
   const taskIssueIds = new Set(orderedTasks.map((t) => String(t.issueId)));
   for (const [idStr, liveIssue] of liveIssueMap.entries()) {
@@ -625,6 +634,7 @@ function hydratePlanTasksWithLiveIssues(orderedTasks, liveIssueMap, checklistSum
       activeVisitId: isActiveVisitIssue ? activeVisit._id : null,
       activeVisitPurpose: isActiveVisitIssue ? activeVisit.visitPurpose ?? null : null,
       checklistSummary: checklist,
+      resourceReadiness: resourceReadinessByIssueId?.get(String(task.issueId)) ?? null,
       completionKind,
       isResolvedToday: (stKey === "resolved" || stKey === "closed") && typeof liveIssue.resolvedAt === "number" && liveIssue.resolvedAt >= startOfDayMs
     };
@@ -739,7 +749,8 @@ const getFieldOfficerDailyPlan = query({
         context.liveIssueMap,
         context.checklistSummaryByIssueId,
         context.activeVisit,
-        context.dateInfo.startOfDayMs
+        context.dateInfo.startOfDayMs,
+        context.resourceReadinessByIssueId
       );
       const previewRemaining = hydratedTasks2.filter(
         (t) => t.bucket === "in_progress" || t.bucket === "upcoming"
@@ -793,7 +804,8 @@ const getFieldOfficerDailyPlan = query({
       context.liveIssueMap,
       context.checklistSummaryByIssueId,
       context.activeVisit,
-      context.dateInfo.startOfDayMs
+      context.dateInfo.startOfDayMs,
+      context.resourceReadinessByIssueId
     );
     const remainingTasks = hydratedTasks.filter(
       (t) => t.bucket === "in_progress" || t.bucket === "upcoming"
