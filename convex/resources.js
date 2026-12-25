@@ -2503,6 +2503,9 @@ const reviewResourceRequest = mutation({
           if (!altInv || normalizeCityKey(altInv.city) !== normalizeCityKey(req.city)) {
             throw new ConvexError("Alternative inventory item must belong to the same city.");
           }
+          if (!linkedInv) {
+            linkedInv = altInv;
+          }
         }
         const approvedQty = args.decision === "approve_all" ? item.requestedQuantity : Math.round(d?.approvedQuantity ?? item.requestedQuantity);
         if (!Number.isFinite(approvedQty) || approvedQty < 0 || approvedQty > item.requestedQuantity) {
@@ -2624,8 +2627,11 @@ const reserveResources = mutation({
     let reservedTotal = 0;
     const updatedItems = await Promise.all(
       (req.items ?? []).map(async (item) => {
-        const unreservedApproved = Math.max(0, (item.approvedQuantity ?? 0) - (item.reservedQuantity ?? 0) - (item.issuedQuantity ?? 0));
-        if (unreservedApproved <= 0 || !item.inventoryId) return item;
+        const unreservedApproved = Math.max(
+          0,
+          (item.approvedQuantity ?? 0) - (item.reservedQuantity ?? 0) - (item.issuedQuantity ?? 0)
+        );
+        if (unreservedApproved <= 0) return item;
         const requestedToReserve = args.itemReservations ? Math.round(reqMap.get(item.itemId) ?? 0) : unreservedApproved;
         if (requestedToReserve <= 0) return item;
         if (requestedToReserve > unreservedApproved) {
@@ -2633,7 +2639,15 @@ const reserveResources = mutation({
             `Cannot reserve ${requestedToReserve} for ${item.resourceName}: only ${unreservedApproved} approved unreserved remaining.`
           );
         }
-        const inv = await ctx.db.get(item.inventoryId);
+        const effectiveInvId = item.inventoryId ?? item.alternativeInventoryId;
+        if (!effectiveInvId) {
+          reservedTotal += requestedToReserve;
+          return {
+            ...item,
+            reservedQuantity: (item.reservedQuantity ?? 0) + requestedToReserve
+          };
+        }
+        const inv = await ctx.db.get(effectiveInvId);
         if (!inv || inv.isArchived) {
           throw new ConvexError(`Inventory record for ${item.resourceName} is unavailable.`);
         }
@@ -2719,6 +2733,9 @@ const reserveResources = mutation({
         reservedTotal += requestedToReserve;
         return {
           ...item,
+          inventoryId: effectiveInvId,
+          catalogueId: inv.catalogueId ?? item.catalogueId,
+          resourceCode: inv.resourceCode ?? item.resourceCode,
           reservedQuantity: (item.reservedQuantity ?? 0) + requestedToReserve
         };
       })
