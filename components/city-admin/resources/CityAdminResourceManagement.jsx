@@ -66,9 +66,37 @@ const SUB_TABS = [
   { id: "overview", label: "Inventory Overview", icon: Layers },
   { id: "catalogue", label: "Resource Catalogue", icon: Box },
   { id: "equipment", label: "Equipment & Vehicles", icon: Wrench },
-  { id: "requests", label: "Requests & Shortages", icon: ClipboardList },
+  { id: "shortages", label: "Shortage Escalation Centre", icon: AlertTriangle },
+  { id: "requests", label: "Field Requests", icon: ClipboardList },
   { id: "transactions", label: "Transactions & Audit", icon: History },
 ];
+
+const ESCALATION_STATUS_LABELS = {
+  draft: "Draft",
+  open: "Escalated to City Admin",
+  escalated_to_city_admin: "Escalated to City Admin",
+  in_review: "Under Review",
+  under_review: "Under Review",
+  replenishment_pending: "Replenishment Pending",
+  alternative_proposed: "Alternative Proposed",
+  partially_addressed: "Partially Addressed",
+  resolved: "Resolved",
+  rejected: "Rejected",
+  dismissed: "Rejected",
+  cancelled: "Cancelled",
+};
+
+function normEscStatus(status) {
+  const s = String(status || "escalated_to_city_admin").toLowerCase();
+  if (s === "open") return "escalated_to_city_admin";
+  if (s === "in_review") return "under_review";
+  if (s === "dismissed") return "rejected";
+  return s;
+}
+
+function isEscActive(status) {
+  return !["resolved", "rejected", "cancelled", "dismissed"].includes(normEscStatus(status));
+}
 
 export default function CityAdminResourceManagement({ cityAdminUserId, city }) {
   const [subTab, setSubTab] = useState("overview");
@@ -94,19 +122,35 @@ export default function CityAdminResourceManagement({ cityAdminUserId, city }) {
   const [formAssets, setFormAssets] = useState("");
   const [formCondition, setFormCondition] = useState("operational");
 
-  // Stock Adjustment Modal
+  // Stock Adjustment / Replenishment Modal
   const [adjustItem, setAdjustItem] = useState(null);
   const [adjustType, setAdjustType] = useState("add");
   const [adjustQty, setAdjustQty] = useState("5");
   const [adjustCondition, setAdjustCondition] = useState("operational");
+  const [adjustLocation, setAdjustLocation] = useState("");
+  const [adjustRef, setAdjustRef] = useState("");
+  const [adjustEscId, setAdjustEscId] = useState("");
   const [adjustReason, setAdjustReason] = useState("");
 
-  // Shortage Resolution Modal
-  const [resolveEsc, setResolveEsc] = useState(null);
-  const [escResType, setEscResType] = useState("replenished");
+  // Archive / Restore Modal
+  const [archiveTarget, setArchiveTarget] = useState(null);
+  const [archiveReason, setArchiveReason] = useState("");
+
+  // Shortage Escalation Centre Filters & Drawer
+  const [escSearch, setEscSearch] = useState("");
+  const [escStatusFilter, setEscStatusFilter] = useState("active");
+  const [escPriorityFilter, setEscPriorityFilter] = useState("all");
+  const [escDeptFilter, setEscDeptFilter] = useState("all");
+  const [escOfficerFilter, setEscOfficerFilter] = useState("all");
+  const [escDateFilter, setEscDateFilter] = useState("all");
+  const [selectedEscId, setSelectedEscId] = useState(null);
+  const [escActionMode, setEscActionMode] = useState("partial_replenishment");
   const [escReplenishQty, setEscReplenishQty] = useState("5");
+  const [escReplenishRef, setEscReplenishRef] = useState("");
   const [escAltInvId, setEscAltInvId] = useState("");
+  const [escExtSource, setEscExtSource] = useState("");
   const [escResNotes, setEscResNotes] = useState("");
+  const [escComment, setEscComment] = useState("");
 
   const inventoryData = useQuery(
     api.resources.getResourceInventory,
@@ -129,7 +173,69 @@ export default function CityAdminResourceManagement({ cityAdminUserId, city }) {
   const updateResource = useMutation(api.resources.updateResourceInventoryItem);
   const archiveResource = useMutation(api.resources.archiveResourceInventoryItem);
   const adjustStock = useMutation(api.resources.recordStockAdjustment);
-  const resolveShortage = useMutation(api.resources.resolveResourceShortageEscalation);
+  const updateShortageEsc = useMutation(api.resources.updateShortageEscalation);
+
+  const selectedEsc = useMemo(
+    () => (escalations ?? []).find((e) => String(e._id) === String(selectedEscId)) || null,
+    [escalations, selectedEscId]
+  );
+
+  const escKpis = useMemo(() => {
+    const list = escalations ?? [];
+    const now = Date.now();
+    return {
+      pending: list.filter((e) => normEscStatus(e.status) === "escalated_to_city_admin").length,
+      urgent: list.filter((e) => isEscActive(e.status) && e.priority === "critical").length,
+      underReview: list.filter((e) => normEscStatus(e.status) === "under_review").length,
+      replPending: list.filter((e) => normEscStatus(e.status) === "replenishment_pending").length,
+      partAddressed: list.filter((e) => normEscStatus(e.status) === "partially_addressed").length,
+      slaCritical: list.filter(
+        (e) =>
+          isEscActive(e.status) &&
+          (e.issueSlaBreached || (e.issueSlaDeadline && e.issueSlaDeadline - now <= 12 * 3_600_000))
+      ).length,
+      resolved: list.filter((e) => normEscStatus(e.status) === "resolved").length,
+    };
+  }, [escalations]);
+
+  const escOfficers = useMemo(
+    () => Array.from(new Set((escalations ?? []).map((e) => e.escalatedByName).filter(Boolean))),
+    [escalations]
+  );
+
+  const filteredEscalations = useMemo(() => {
+    const q = escSearch.trim().toLowerCase();
+    const now = Date.now();
+    return (escalations ?? []).filter((e) => {
+      const st = normEscStatus(e.status);
+      if (escStatusFilter === "active" && !isEscActive(st)) return false;
+      if (escStatusFilter !== "all" && escStatusFilter !== "active" && st !== escStatusFilter) {
+        return false;
+      }
+      if (escPriorityFilter !== "all" && e.priority !== escPriorityFilter) return false;
+      if (escDeptFilter !== "all" && String(e.department || "").toLowerCase() !== escDeptFilter) {
+        return false;
+      }
+      if (escOfficerFilter !== "all" && e.escalatedByName !== escOfficerFilter) return false;
+      if (escDateFilter === "7d" && now - (e.createdAt ?? 0) > 7 * 86_400_000) return false;
+      if (escDateFilter === "30d" && now - (e.createdAt ?? 0) > 30 * 86_400_000) return false;
+      if (!q) return true;
+      return (
+        String(e.resourceName || "").toLowerCase().includes(q) ||
+        String(e.escalationCode || "").toLowerCase().includes(q) ||
+        String(e.escalatedByName || "").toLowerCase().includes(q) ||
+        (e.affectedIssueCodes ?? []).some((c) => String(c).toLowerCase().includes(q))
+      );
+    });
+  }, [
+    escalations,
+    escSearch,
+    escStatusFilter,
+    escPriorityFilter,
+    escDeptFilter,
+    escOfficerFilter,
+    escDateFilter,
+  ]);
 
   const items = inventoryData?.items ?? [];
   const summary = inventoryData?.summary ?? {};
@@ -248,12 +354,20 @@ export default function CityAdminResourceManagement({ cityAdminUserId, city }) {
         adjustmentType: adjustType,
         quantity: adjustType === "set_condition" ? undefined : Math.max(1, Number(adjustQty) || 0),
         operationalCondition: adjustCondition,
+        storageLocation: adjustLocation.trim() || undefined,
+        replenishmentReference: adjustRef.trim() || undefined,
+        associatedEscalationId: adjustType === "add" && adjustEscId ? adjustEscId : undefined,
         reason: adjustReason,
         idempotencyKey: `adj_${adjustItem._id}_${Date.now()}`,
       });
-      setFeedback({ type: "success", msg: `Adjusted stock for ${adjustItem.resourceName}.` });
+      setFeedback({
+        type: "success",
+        msg: `Updated stock for ${adjustItem.resourceName}. Any waiting Unit Officers have been notified without auto-reserving.`,
+      });
       setAdjustItem(null);
       setAdjustReason("");
+      setAdjustRef("");
+      setAdjustEscId("");
     } catch (err) {
       setFeedback({ type: "error", msg: err?.message || "Stock adjustment rejected." });
     } finally {
@@ -261,52 +375,68 @@ export default function CityAdminResourceManagement({ cityAdminUserId, city }) {
     }
   };
 
-  const handleResolveEscalation = async (e) => {
-    e.preventDefault();
-    if (!cityAdminUserId || !resolveEsc || isBusy) return;
+  const handleEscUpdateAction = async (actionOverride, explicitNote) => {
+    if (!cityAdminUserId || !selectedEsc || isBusy) return;
+    const action = actionOverride || escActionMode;
     setIsBusy(true);
     setFeedback(null);
     try {
-      await resolveShortage({
+      const remShortfall = Math.max(1, selectedEsc.shortfallQuantity - (selectedEsc.addressedQuantity ?? 0));
+      const res = await updateShortageEsc({
         userId: cityAdminUserId,
-        escalationId: resolveEsc._id,
-        resolutionType: escResType,
+        escalationId: selectedEsc._id,
+        action,
+        note: (explicitNote ?? escResNotes).trim() || undefined,
         replenishQuantity:
-          escResType === "replenished" || escResType === "stock_transfer"
-            ? Math.max(1, Number(escReplenishQty) || resolveEsc.shortfallQuantity)
+          action === "partial_replenishment" || action === "stock_transfer"
+            ? Math.max(1, Number(escReplenishQty) || remShortfall)
             : undefined,
+        replenishmentReference: escReplenishRef.trim() || undefined,
         alternativeInventoryId:
-          escResType === "alternative_approved" && escAltInvId ? escAltInvId : undefined,
-        resolutionNotes: escResNotes,
-        idempotencyKey: `esc_res_${resolveEsc._id}_${Date.now()}`,
+          action === "propose_alternative" && escAltInvId ? escAltInvId : undefined,
+        externalSourceDetails: action === "confirm_external_sourcing" ? escExtSource.trim() : undefined,
+        externalConfirmedQuantity:
+          action === "confirm_external_sourcing"
+            ? Math.max(1, Number(escReplenishQty) || remShortfall)
+            : undefined,
+        idempotencyKey: `esc_act_${selectedEsc._id}_${Date.now()}`,
       });
       setFeedback({
         type: "success",
-        msg: `Resolved shortage escalation #${resolveEsc.escalationCode}.`,
+        msg: `Escalation #${selectedEsc.escalationCode} updated → ${ESCALATION_STATUS_LABELS[res?.status] || res?.status}.`,
       });
-      setResolveEsc(null);
-      setEscResNotes("");
+      if (action === "add_comment") {
+        setEscComment("");
+      } else {
+        setEscResNotes("");
+      }
     } catch (err) {
-      setFeedback({ type: "error", msg: err?.message || "Could not resolve shortage escalation." });
+      setFeedback({ type: "error", msg: err?.message || "Could not update shortage escalation." });
     } finally {
       setIsBusy(false);
     }
   };
 
-  const handleArchiveToggle = async (item) => {
-    const actionLabel = item.isArchived ? "Restore" : "Archive";
-    const reason = window.prompt(`${actionLabel} "${item.resourceName}" — enter audit reason:`);
-    if (!reason || reason.trim().length < 5) return;
+  const handleConfirmArchiveToggle = async (e) => {
+    e.preventDefault();
+    if (!cityAdminUserId || !archiveTarget || isBusy) return;
+    const actionLabel = archiveTarget.isArchived ? "Restore" : "Archive";
+    setIsBusy(true);
+    setFeedback(null);
     try {
       await archiveResource({
         userId: cityAdminUserId,
-        inventoryId: item._id,
-        archive: !item.isArchived,
-        reason: reason.trim(),
+        inventoryId: archiveTarget._id,
+        archive: !archiveTarget.isArchived,
+        reason: archiveReason.trim(),
       });
-      setFeedback({ type: "success", msg: `${actionLabel}d "${item.resourceName}".` });
+      setFeedback({ type: "success", msg: `${actionLabel}d "${archiveTarget.resourceName}".` });
+      setArchiveTarget(null);
+      setArchiveReason("");
     } catch (err) {
       setFeedback({ type: "error", msg: err?.message || `Failed to ${actionLabel.toLowerCase()} resource.` });
+    } finally {
+      setIsBusy(false);
     }
   };
 
@@ -442,7 +572,7 @@ export default function CityAdminResourceManagement({ cityAdminUserId, city }) {
                   <th className="px-3 py-3">Resource</th>
                   <th className="px-3 py-3">Type</th>
                   <th className="px-3 py-3">Avail / Total</th>
-                  <th className="px-3 py-3">Res / Iss / Cons</th>
+                  <th className="px-3 py-3">Res / Iss / Cons / Ret</th>
                   <th className="px-3 py-3">Depot &amp; Dept</th>
                   <th className="px-3 py-3">Status</th>
                   <th className="px-3 py-3 text-right">Actions</th>
@@ -466,7 +596,8 @@ export default function CityAdminResourceManagement({ cityAdminUserId, city }) {
                       {item.availableQuantity} / {item.totalStock} {item.unit}
                     </td>
                     <td className="px-3 py-3 text-slate-600 dark:text-slate-300">
-                      {item.reservedQuantity} / {item.issuedQuantity} / {item.consumedQuantity}
+                      {item.reservedQuantity} / {item.issuedQuantity} / {item.consumedQuantity} /{" "}
+                      {item.damagedQuantity ? `${item.damagedQuantity} dmg` : "0"}
                     </td>
                     <td className="px-3 py-3">
                       <div>{item.storageLocation}</div>
@@ -492,11 +623,14 @@ export default function CityAdminResourceManagement({ cityAdminUserId, city }) {
                           setAdjustType("add");
                           setAdjustQty("5");
                           setAdjustCondition(item.operationalCondition);
+                          setAdjustLocation(item.storageLocation || "");
+                          setAdjustRef("");
+                          setAdjustEscId("");
                           setAdjustReason("");
                         }}
                         className="px-2.5 py-1 rounded-lg bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300 font-bold"
                       >
-                        Adjust Stock
+                        Replenish / Adjust
                       </button>
                       <button
                         onClick={() => openEdit(item)}
@@ -505,7 +639,10 @@ export default function CityAdminResourceManagement({ cityAdminUserId, city }) {
                         Edit
                       </button>
                       <button
-                        onClick={() => handleArchiveToggle(item)}
+                        onClick={() => {
+                          setArchiveTarget(item);
+                          setArchiveReason("");
+                        }}
                         className="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 font-bold"
                       >
                         {item.isArchived ? "Restore" : "Archive"}
@@ -572,87 +709,228 @@ export default function CityAdminResourceManagement({ cityAdminUserId, city }) {
         </div>
       )}
 
-      {/* Sub-tab 4: Operational Requests & Shortage Escalations */}
-      {subTab === "requests" && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Shortage Escalations */}
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-500" />
-              <h3 className="text-sm font-black text-slate-900 dark:text-white">
-                Shortage Escalations from Unit Officers ({escalations?.length ?? 0})
-              </h3>
-            </div>
-            {(escalations ?? []).length === 0 ? (
-              <p className="text-xs text-slate-500">No active resource shortage escalations.</p>
-            ) : (
-              escalations.map((esc) => (
-                <div
-                  key={esc._id}
-                  className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 space-y-2 text-xs"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-black text-slate-900 dark:text-white">
-                      #{esc.escalationCode} · {esc.resourceName}
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 uppercase">
-                      {esc.status}
-                    </span>
-                  </div>
-                  <div className="text-slate-600 dark:text-slate-300">
-                    Shortfall: <strong>{esc.shortfallQuantity}</strong> {esc.unit} (Req{" "}
-                    {esc.requiredQuantity}, Avail {esc.availableQuantity}) · Issues:{" "}
-                    {esc.affectedIssueCodes.join(", ")}
-                  </div>
-                  <div className="text-slate-500">{esc.shortageExplanation}</div>
-                  {(esc.status === "open" || esc.status === "in_review") && (
-                    <button
-                      onClick={() => {
-                        setResolveEsc(esc);
-                        setEscResType("replenished");
-                        setEscReplenishQty(String(esc.shortfallQuantity));
-                        setEscAltInvId("");
-                        setEscResNotes("");
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-teal-600 text-white font-bold text-xs"
-                    >
-                      Intervene &amp; Resolve
-                    </button>
-                  )}
-                </div>
-              ))
-            )}
-          </div>
-
-          {/* Operational Requests */}
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
-            <h3 className="text-sm font-black text-slate-900 dark:text-white">
-              City Field Resource Requests ({requests?.length ?? 0})
-            </h3>
-            {(requests ?? []).slice(0, 20).map((req) => (
+      {/* Sub-tab 4: Dedicated Shortage Escalation Centre */}
+      {subTab === "shortages" && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+            {[
+              { label: "Pending", val: escKpis.pending, tone: "text-amber-600 dark:text-amber-400" },
+              { label: "Urgent Critical", val: escKpis.urgent, tone: "text-rose-600 dark:text-rose-400" },
+              { label: "Under Review", val: escKpis.underReview, tone: "text-cyan-600 dark:text-cyan-400" },
+              { label: "Replen. Pending", val: escKpis.replPending, tone: "text-blue-600 dark:text-blue-400" },
+              { label: "Partially Addressed", val: escKpis.partAddressed, tone: "text-teal-600 dark:text-teal-400" },
+              { label: "SLA-Critical", val: escKpis.slaCritical, tone: "text-orange-600 dark:text-orange-400" },
+              { label: "Resolved History", val: escKpis.resolved, tone: "text-emerald-600 dark:text-emerald-400" },
+            ].map((k) => (
               <div
-                key={req._id}
-                className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 space-y-1 text-xs"
+                key={k.label}
+                className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
               >
-                <div className="flex justify-between font-bold text-slate-900 dark:text-white">
-                  <span>
-                    #{req.requestCode} · #{req.issueCode}
-                  </span>
-                  <span className="text-teal-600 dark:text-teal-400 uppercase">
-                    {req.status.replace(/_/g, " ")}
-                  </span>
-                </div>
-                <div className="text-slate-500">
-                  FO: {req.fieldOfficerName} · UO: {req.unitOfficerName}
-                </div>
-                <div className="text-slate-600 dark:text-slate-300">
-                  {(req.items ?? [])
-                    .map((i) => `${i.resourceName} (${i.issuedQuantity}/${i.requestedQuantity})`)
-                    .join(", ")}
-                </div>
+                <div className="text-[11px] font-semibold text-slate-500">{k.label}</div>
+                <div className={`text-xl font-black mt-0.5 ${k.tone}`}>{k.val}</div>
               </div>
             ))}
           </div>
+
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex items-center gap-2 flex-1 min-w-[200px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800">
+                <Search className="w-4 h-4 text-slate-400" />
+                <input
+                  value={escSearch}
+                  onChange={(e) => setEscSearch(e.target.value)}
+                  placeholder="Search escalation #, resource, issue code, officer..."
+                  className="bg-transparent w-full text-xs outline-none text-slate-900 dark:text-white"
+                />
+              </div>
+              <select
+                value={escStatusFilter}
+                onChange={(e) => setEscStatusFilter(e.target.value)}
+                className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold"
+              >
+                <option value="active">Active Escalations</option>
+                <option value="all">All Statuses</option>
+                <option value="escalated_to_city_admin">Escalated to City Admin</option>
+                <option value="under_review">Under Review</option>
+                <option value="replenishment_pending">Replenishment Pending</option>
+                <option value="alternative_proposed">Alternative Proposed</option>
+                <option value="partially_addressed">Partially Addressed</option>
+                <option value="resolved">Resolved</option>
+                <option value="rejected">Rejected / Cancelled</option>
+              </select>
+              <select
+                value={escPriorityFilter}
+                onChange={(e) => setEscPriorityFilter(e.target.value)}
+                className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold"
+              >
+                <option value="all">All Priorities</option>
+                <option value="critical">Critical</option>
+                <option value="high">High</option>
+                <option value="medium">Medium</option>
+              </select>
+              <select
+                value={escDeptFilter}
+                onChange={(e) => setEscDeptFilter(e.target.value)}
+                className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold"
+              >
+                <option value="all">All Departments</option>
+                <option value="electricity">Electricity</option>
+                <option value="road">Road</option>
+                <option value="water">Water</option>
+                <option value="drainage">Drainage</option>
+                <option value="sanitation">Sanitation</option>
+                <option value="solid_waste">Solid Waste</option>
+              </select>
+              <select
+                value={escOfficerFilter}
+                onChange={(e) => setEscOfficerFilter(e.target.value)}
+                className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold"
+              >
+                <option value="all">All Unit Officers</option>
+                {escOfficers.map((o) => (
+                  <option key={o} value={o}>
+                    {o}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={escDateFilter}
+                onChange={(e) => setEscDateFilter(e.target.value)}
+                className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold"
+              >
+                <option value="all">Any Date</option>
+                <option value="7d">Last 7 Days</option>
+                <option value="30d">Last 30 Days</option>
+              </select>
+            </div>
+
+            {filteredEscalations.length === 0 ? (
+              <p className="text-xs text-slate-500">No shortage escalations match your current filters.</p>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 font-bold">
+                    <tr>
+                      <th className="px-3 py-2.5">Escalation &amp; Resource</th>
+                      <th className="px-3 py-2.5">Issues &amp; Officers</th>
+                      <th className="px-3 py-2.5">Shortfall Progress</th>
+                      <th className="px-3 py-2.5">Priority / SLA</th>
+                      <th className="px-3 py-2.5">Status</th>
+                      <th className="px-3 py-2.5 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {filteredEscalations.map((esc) => {
+                      const st = normEscStatus(esc.status);
+                      return (
+                        <tr key={esc._id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40">
+                          <td className="px-3 py-3">
+                            <div className="font-black text-slate-900 dark:text-white">
+                              #{esc.escalationCode} · {esc.resourceName}
+                            </div>
+                            <div className="text-[11px] text-slate-500 capitalize">
+                              {esc.department} · {new Date(esc.createdAt).toLocaleDateString()}
+                            </div>
+                          </td>
+                          <td className="px-3 py-3">
+                            <div className="font-semibold text-teal-700 dark:text-teal-300">
+                              {esc.affectedIssueCodes.join(", ")}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              UO: {esc.escalatedByName} · FO: {esc.fieldOfficerName}
+                            </div>
+                          </td>
+                          <td className="px-3 py-3 font-bold">
+                            <div>
+                              Addressed {esc.addressedQuantity ?? 0} / {esc.shortfallQuantity} {esc.unit}
+                            </div>
+                            <div className="text-[10.5px] text-slate-500">
+                              Req {esc.requiredQuantity} · Avail {esc.availableQuantity}
+                            </div>
+                          </td>
+                          <td className="px-3 py-3">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                esc.priority === "critical"
+                                  ? "bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300"
+                                  : "bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300"
+                              }`}
+                            >
+                              {esc.priority}
+                            </span>
+                            {esc.issueSlaBreached && (
+                              <div className="text-[10px] font-bold text-rose-600 mt-0.5">
+                                SLA Breached
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-3">
+                            <span className="px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                              {esc.statusLabel ?? ESCALATION_STATUS_LABELS[st] ?? st}
+                            </span>
+                          </td>
+                          <td className="px-3 py-3 text-right">
+                            <button
+                              onClick={() => {
+                                setSelectedEscId(esc._id);
+                                setEscActionMode(esc.inventoryId ? "partial_replenishment" : "confirm_external_sourcing");
+                                setEscReplenishQty(
+                                  String(Math.max(1, esc.shortfallQuantity - (esc.addressedQuantity ?? 0)))
+                                );
+                                setEscReplenishRef("");
+                                setEscAltInvId("");
+                                setEscExtSource("");
+                                setEscResNotes("");
+                                setEscComment("");
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-teal-600 text-white font-bold text-xs"
+                            >
+                              Manage Escalation
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Sub-tab 5: Field Resource Requests */}
+      {subTab === "requests" && (
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
+          <h3 className="text-sm font-black text-slate-900 dark:text-white">
+            City Field Resource Requests ({requests?.length ?? 0})
+          </h3>
+          {(requests ?? []).slice(0, 30).map((req) => (
+            <div
+              key={req._id}
+              className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 space-y-1 text-xs"
+            >
+              <div className="flex justify-between font-bold text-slate-900 dark:text-white">
+                <span>
+                  #{req.requestCode} · #{req.issueCode}
+                </span>
+                <span className="text-teal-600 dark:text-teal-400 uppercase">
+                  {req.status.replace(/_/g, " ")}
+                </span>
+              </div>
+              <div className="text-slate-500">
+                FO: {req.fieldOfficerName} · UO: {req.unitOfficerName}
+              </div>
+              <div className="text-slate-600 dark:text-slate-300">
+                {(req.items ?? [])
+                  .map(
+                    (i) =>
+                      `${i.resourceName} (Appr ${i.approvedQuantity}/${i.requestedQuantity}, Iss ${i.issuedQuantity})`
+                  )
+                  .join(", ")}
+              </div>
+            </div>
+          ))}
         </div>
       )}
 
@@ -885,7 +1163,7 @@ export default function CityAdminResourceManagement({ cityAdminUserId, city }) {
         </div>
       )}
 
-      {/* Manual Stock Adjustment Modal */}
+      {/* Manual Stock Adjustment & Replenishment Modal */}
       {adjustItem && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
           <form
@@ -893,7 +1171,7 @@ export default function CityAdminResourceManagement({ cityAdminUserId, city }) {
             className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-3 text-xs"
           >
             <div className="flex justify-between items-center">
-              <h3 className="text-base font-black">Adjust Stock: {adjustItem.resourceName}</h3>
+              <h3 className="text-base font-black">Replenish / Adjust: {adjustItem.resourceName}</h3>
               <button type="button" onClick={() => setAdjustItem(null)}>
                 <X className="w-4 h-4" />
               </button>
@@ -903,7 +1181,7 @@ export default function CityAdminResourceManagement({ cityAdminUserId, city }) {
               onChange={(e) => setAdjustType(e.target.value)}
               className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
             >
-              <option value="add">Add Stock (+)</option>
+              <option value="add">Add Inventory / Replenish (+)</option>
               <option value="deduct">Deduct Stock (-)</option>
               <option value="set_condition">Update Operational Condition</option>
             </select>
@@ -916,6 +1194,36 @@ export default function CityAdminResourceManagement({ cityAdminUserId, city }) {
                 onChange={(e) => setAdjustQty(e.target.value)}
                 className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
               />
+            )}
+            {adjustType === "add" && (
+              <>
+                <input
+                  value={adjustLocation}
+                  onChange={(e) => setAdjustLocation(e.target.value)}
+                  placeholder="Storage / Depot Location..."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                />
+                <input
+                  value={adjustRef}
+                  onChange={(e) => setAdjustRef(e.target.value)}
+                  placeholder="Replenishment Reference / PO # (optional)..."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                />
+                <select
+                  value={adjustEscId}
+                  onChange={(e) => setAdjustEscId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                >
+                  <option value="">Link to Shortage Escalation (optional)...</option>
+                  {(escalations ?? [])
+                    .filter((e) => isEscActive(e.status))
+                    .map((e) => (
+                      <option key={e._id} value={e._id}>
+                        #{e.escalationCode} · {e.resourceName} (Shortfall {e.shortfallQuantity})
+                      </option>
+                    ))}
+                </select>
+              </>
             )}
             <select
               value={adjustCondition}
@@ -948,74 +1256,227 @@ export default function CityAdminResourceManagement({ cityAdminUserId, city }) {
         </div>
       )}
 
-      {/* Resolve Shortage Modal */}
-      {resolveEsc && (
+      {/* Archive / Restore Confirmation Modal */}
+      {archiveTarget && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
           <form
-            onSubmit={handleResolveEscalation}
+            onSubmit={handleConfirmArchiveToggle}
             className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-3 text-xs"
           >
             <div className="flex justify-between items-center">
               <h3 className="text-base font-black">
-                Resolve Shortage #{resolveEsc.escalationCode}
+                {archiveTarget.isArchived ? "Restore Resource" : "Archive Resource"}: {archiveTarget.resourceName}
               </h3>
-              <button type="button" onClick={() => setResolveEsc(null)}>
+              <button type="button" onClick={() => setArchiveTarget(null)}>
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <select
-              value={escResType}
-              onChange={(e) => setEscResType(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
-            >
-              <option value="replenished">Replenish Inventory Stock</option>
-              <option value="stock_transfer">Authorized Depot Stock Transfer</option>
-              <option value="alternative_approved">Approve Alternative Resource</option>
-              <option value="external_intervention">External Intervention Recorded</option>
-              <option value="dismissed">Dismiss</option>
-            </select>
-            {(escResType === "replenished" || escResType === "stock_transfer") && (
-              <input
-                type="number"
-                min="1"
-                required
-                value={escReplenishQty}
-                onChange={(e) => setEscReplenishQty(e.target.value)}
-                placeholder="Replenish quantity"
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
-              />
-            )}
-            {escResType === "alternative_approved" && (
-              <select
-                value={escAltInvId}
-                onChange={(e) => setEscAltInvId(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-              >
-                <option value="">Select Alternative City Resource...</option>
-                {items.map((i) => (
-                  <option key={i._id} value={i._id}>
-                    {i.resourceName} ({i.availableQuantity} {i.unit} avail)
-                  </option>
-                ))}
-              </select>
-            )}
+            <p className="text-slate-500">
+              Historical transactions and issue allocations remain permanently preserved. Enter an audit reason (min 5 chars):
+            </p>
             <textarea
               required
               minLength={5}
-              value={escResNotes}
-              onChange={(e) => setEscResNotes(e.target.value)}
-              placeholder="Mandatory resolution notes..."
+              value={archiveReason}
+              onChange={(e) => setArchiveReason(e.target.value)}
+              placeholder="Reason for archiving or restoring..."
               rows={2}
               className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
             />
-            <button
-              disabled={isBusy}
-              type="submit"
-              className="w-full py-2.5 rounded-xl bg-teal-600 text-white font-bold"
-            >
-              {isBusy ? "Resolving..." : "Resolve Escalation"}
-            </button>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setArchiveTarget(null)}
+                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                disabled={isBusy}
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-rose-600 text-white font-bold"
+              >
+                {archiveTarget.isArchived ? "Confirm Restore" : "Confirm Archive"}
+              </button>
+            </div>
           </form>
+        </div>
+      )}
+
+      {/* Detailed Shortage Escalation Drawer / Modal */}
+      {selectedEsc && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-2xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs max-h-[92vh] overflow-y-auto">
+            <div className="flex justify-between items-start gap-3">
+              <div>
+                <div className="text-[11px] font-bold uppercase text-teal-600">
+                  Shortage Escalation #{selectedEsc.escalationCode} ·{" "}
+                  {selectedEsc.statusLabel ?? ESCALATION_STATUS_LABELS[normEscStatus(selectedEsc.status)]}
+                </div>
+                <h3 className="text-lg font-black text-slate-900 dark:text-white">
+                  {selectedEsc.resourceName}
+                </h3>
+                <div className="text-slate-500">
+                  Issues: {selectedEsc.affectedIssueCodes.join(", ")} · Request:{" "}
+                  {selectedEsc.requestCode ? `#${selectedEsc.requestCode}` : "Standalone"} · UO:{" "}
+                  {selectedEsc.escalatedByName} · FO: {selectedEsc.fieldOfficerName}
+                </div>
+              </div>
+              <button type="button" onClick={() => setSelectedEscId(null)}>
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">
+                <div className="text-slate-500">Required</div>
+                <div className="font-black text-sm">{selectedEsc.requiredQuantity} {selectedEsc.unit}</div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">
+                <div className="text-slate-500">Shortfall</div>
+                <div className="font-black text-sm text-amber-600">{selectedEsc.shortfallQuantity} {selectedEsc.unit}</div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">
+                <div className="text-slate-500">Addressed</div>
+                <div className="font-black text-sm text-emerald-600">{selectedEsc.addressedQuantity ?? 0} {selectedEsc.unit}</div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">
+                <div className="text-slate-500">SLA Priority</div>
+                <div className="font-black text-sm uppercase">{selectedEsc.priority}</div>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 space-y-1">
+              <div className="font-bold text-slate-700 dark:text-slate-200">Escalation Justification &amp; Impact</div>
+              <p className="text-slate-600 dark:text-slate-300">{selectedEsc.shortageExplanation}</p>
+              {selectedEsc.slaImpactSummary && (
+                <p className="text-amber-600 font-semibold">Impact: {selectedEsc.slaImpactSummary}</p>
+              )}
+            </div>
+
+            {/* Comments & Timeline */}
+            <div className="space-y-2">
+              <div className="font-bold text-slate-700 dark:text-slate-200">
+                Operational Comments ({(selectedEsc.comments ?? []).length}) &amp; History ({(selectedEsc.reviewHistory ?? []).length})
+              </div>
+              {(selectedEsc.comments ?? []).map((c) => (
+                <div key={c.commentId} className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800">
+                  <span className="font-bold">{c.authorName}:</span> {c.message}
+                </div>
+              ))}
+              <div className="flex gap-2">
+                <input
+                  value={escComment}
+                  onChange={(e) => setEscComment(e.target.value)}
+                  placeholder="Add City Admin operational comment (does not resolve escalation)..."
+                  className="flex-1 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                />
+                <button
+                  disabled={isBusy || escComment.trim().length < 3}
+                  onClick={() => handleEscUpdateAction("add_comment", escComment)}
+                  className="px-3 py-2 rounded-lg bg-slate-800 dark:bg-slate-700 text-white font-bold disabled:opacity-40"
+                >
+                  Post Comment
+                </button>
+              </div>
+            </div>
+
+            {isEscActive(selectedEsc.status) && (
+              <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-3">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    disabled={isBusy}
+                    onClick={() => handleEscUpdateAction("acknowledge", "Escalation acknowledged and under City Admin review.")}
+                    className="px-3 py-1.5 rounded-lg bg-cyan-50 dark:bg-cyan-950/50 text-cyan-700 dark:text-cyan-300 font-bold"
+                  >
+                    Acknowledge (Under Review)
+                  </button>
+                  <button
+                    disabled={isBusy}
+                    onClick={() => handleEscUpdateAction("mark_replenishment_pending", "Procurement order initiated; replenishment pending.")}
+                    className="px-3 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-bold"
+                  >
+                    Mark Replenishment Pending
+                  </button>
+                </div>
+
+                <select
+                  value={escActionMode}
+                  onChange={(e) => setEscActionMode(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
+                >
+                  <option value="partial_replenishment">Record Stock Replenishment (Partial or Full)</option>
+                  <option value="stock_transfer">Authorized Depot Stock Transfer</option>
+                  <option value="propose_alternative">Propose Alternative Inventory Resource</option>
+                  <option value="confirm_external_sourcing">Confirm Externally Sourced Resources</option>
+                  <option value="reject">Reject Escalation</option>
+                </select>
+
+                {(escActionMode === "partial_replenishment" ||
+                  escActionMode === "stock_transfer" ||
+                  escActionMode === "confirm_external_sourcing") && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="number"
+                      min="1"
+                      value={escReplenishQty}
+                      onChange={(e) => setEscReplenishQty(e.target.value)}
+                      placeholder="Quantity addressed"
+                      className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
+                    />
+                    {escActionMode === "confirm_external_sourcing" ? (
+                      <input
+                        value={escExtSource}
+                        onChange={(e) => setEscExtSource(e.target.value)}
+                        placeholder="External vendor / rental source..."
+                        className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                      />
+                    ) : (
+                      <input
+                        value={escReplenishRef}
+                        onChange={(e) => setEscReplenishRef(e.target.value)}
+                        placeholder="Replenishment / Transfer Ref (optional)"
+                        className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                      />
+                    )}
+                  </div>
+                )}
+
+                {escActionMode === "propose_alternative" && (
+                  <select
+                    value={escAltInvId}
+                    onChange={(e) => setEscAltInvId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                  >
+                    <option value="">Select Substitute Municipal Resource...</option>
+                    {items
+                      .filter((i) => i.availableQuantity > 0 && String(i._id) !== String(selectedEsc.inventoryId || ""))
+                      .map((i) => (
+                        <option key={i._id} value={i._id}>
+                          {i.resourceName} ({i.availableQuantity} {i.unit} avail · {i.storageLocation})
+                        </option>
+                      ))}
+                  </select>
+                )}
+
+                <textarea
+                  value={escResNotes}
+                  onChange={(e) => setEscResNotes(e.target.value)}
+                  placeholder="Mandatory action / resolution notes (min 5 chars)..."
+                  rows={2}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                />
+
+                <button
+                  disabled={isBusy}
+                  onClick={() => handleEscUpdateAction(escActionMode)}
+                  className="w-full py-2.5 rounded-xl bg-teal-600 text-white font-bold"
+                >
+                  {isBusy ? "Applying..." : "Execute Escalation Action"}
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

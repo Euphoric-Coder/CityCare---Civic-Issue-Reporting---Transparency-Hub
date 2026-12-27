@@ -316,4 +316,170 @@ describe("CityCare Web Convex V2.5 Resource Management Sync & E2E", () => {
     expect(finalInv.issuedQuantity).toBe(0);
     expect((await ctx.db.get(requestId)).status).toBe("completed");
   });
+
+  test("synced V2.5.1 exports updateShortageEscalation, confirmResourceItemSourcing, structured no-ops & Section 19 partial escalation flow", async () => {
+    expect(resources.updateShortageEscalation).toBeDefined();
+    expect(resources.respondToEscalationAlternative).toBeDefined();
+    expect(resources.confirmResourceItemSourcing).toBeDefined();
+    expect(resourceConfig.SHORTAGE_ESCALATION_STATUS_VALUES).toContain("under_review");
+    expect(resourceConfig.PARTIAL_APPROVAL_REASONS.length).toBeGreaterThan(0);
+
+    const now = Date.now();
+    const ctx = makeInMemoryConvexCtx({
+      users: [
+        { _id: "u_ca", fullName: "CA VNS", role: "city_admin", city: "Varanasi" },
+        { _id: "u_uo", fullName: "Anita", role: "unit_officer", city: "Varanasi" },
+        { _id: "u_fo", fullName: "Ravi", role: "field_officer", city: "Varanasi" },
+        { _id: "u_cit", fullName: "Asha", role: "citizen", city: "Varanasi" },
+      ],
+      cityAdmins: [{ _id: "ca_1", userId: "u_ca", city: "Varanasi", state: "UP", status: "approved", accountApproved: true }],
+      unitOfficers: [
+        {
+          _id: "uo_1",
+          userId: "u_uo",
+          fullName: "Anita",
+          city: "Varanasi",
+          state: "UP",
+          department: "electricity",
+          status: "approved",
+          accountApproved: true,
+          assignedFieldOfficers: ["fo_1"],
+        },
+      ],
+      fieldOfficers: [
+        {
+          _id: "fo_1",
+          userId: "u_fo",
+          fullName: "Ravi",
+          city: "Varanasi",
+          state: "UP",
+          department: "electricity",
+          reportingUnitOfficerId: "uo_1",
+          status: "approved",
+          accountApproved: true,
+          assignedIssueIds: ["iss_1"],
+        },
+      ],
+      issues: [
+        {
+          _id: "iss_1",
+          issueCode: "EL-WEB-02",
+          title: "Main road lights",
+          description: "Burned LED luminaires",
+          category: "electricity",
+          subcategory: ["Streetlight Repair"],
+          priority: "high",
+          status: "in_progress",
+          city: "Varanasi",
+          latitude: "25.3176",
+          longitude: "82.9739",
+          reportedBy: "u_cit",
+          assignedUnitOfficer: "u_uo",
+          assignedFieldOfficer: "u_fo",
+          workCycle: 1,
+          slaDeadline: now + 8 * 3600000,
+          createdAt: now - 3600000,
+        },
+      ],
+    });
+
+    const { inventoryId } = await resources.createResourceInventoryItem._handler(ctx, {
+      userId: "u_ca",
+      name: "LED Streetlight 60W",
+      code: "EL-LED-WEB",
+      resourceCategory: "electrical",
+      resourceType: "consumable_material",
+      unit: "pieces",
+      initialQuantity: 6,
+      minStockThreshold: 2,
+      storageLocation: "Sigra Depot",
+      department: "electricity",
+    });
+
+    const { requestId } = await resources.createResourceRequest._handler(ctx, {
+      userId: "u_fo",
+      issueId: "iss_1",
+      items: [
+        {
+          inventoryId,
+          isCustomRequest: false,
+          resourceName: "LED Streetlight 60W",
+          resourceType: "consumable_material",
+          resourceCategory: "electrical",
+          unit: "pieces",
+          requestedQuantity: 10,
+        },
+      ],
+      justification: "Need 10 luminaires",
+    });
+    const reqDoc = await ctx.db.get(requestId);
+    const itemId = reqDoc.items[0].itemId;
+
+    await resources.reviewResourceRequest._handler(ctx, {
+      userId: "u_uo",
+      requestId,
+      decision: "partial_approve",
+      itemDecisions: [{ itemId, approvedQuantity: 6, awaitingQuantity: 4, decisionReason: "Insufficient inventory" }],
+    });
+    await resources.reserveResources._handler(ctx, { userId: "u_uo", requestId });
+    const dupRes = await resources.reserveResources._handler(ctx, { userId: "u_uo", requestId });
+    expect(dupRes.noOp).toBe(true);
+    expect(dupRes.code).toBe("ALL_RESERVED");
+
+    await resources.issueResources._handler(ctx, {
+      userId: "u_uo",
+      requestId,
+      collectionLocation: "Sigra Depot",
+    });
+    expect((await ctx.db.get(requestId)).status).toBe("partially_issued");
+
+    const esc = await resources.escalateResourceShortage._handler(ctx, {
+      userId: "u_uo",
+      requestId,
+      inventoryId,
+      resourceName: "LED Streetlight 60W",
+      resourceType: "consumable_material",
+      unit: "pieces",
+      requiredQuantity: 10,
+      availableQuantity: 0,
+      shortfallQuantity: 4,
+      affectedIssueIds: ["iss_1"],
+      priority: "high",
+      shortageExplanation: "4 remaining needed",
+    });
+    await resources.updateShortageEscalation._handler(ctx, {
+      userId: "u_ca",
+      escalationId: esc.escalationId,
+      action: "acknowledge",
+      note: "Procurement in progress",
+    });
+    expect((await ctx.db.get(esc.escalationId)).status).toBe("under_review");
+
+    await resources.recordStockAdjustment._handler(ctx, {
+      userId: "u_ca",
+      inventoryId,
+      adjustmentType: "add",
+      quantity: 10,
+      reason: "Batch arrived",
+      replenishmentReference: "PO-99",
+      associatedEscalationId: esc.escalationId,
+    });
+    await resources.reviewResourceRequest._handler(ctx, {
+      userId: "u_uo",
+      requestId,
+      decision: "approve_remaining",
+    });
+    await resources.reserveResources._handler(ctx, { userId: "u_uo", requestId });
+    await resources.issueResources._handler(ctx, {
+      userId: "u_uo",
+      requestId,
+      collectionLocation: "Sigra Depot",
+    });
+    expect((await ctx.db.get(requestId)).status).toBe("issued");
+    expect((await ctx.db.get(inventoryId)).availableQuantity).toBe(6);
+
+    const analytics = await resources.getResourceAnalytics._handler(ctx, { requesterUserId: "u_ca" });
+    expect(analytics.summary.partialApprovalRate).toBe(100);
+    expect(analytics.summary.shortageEscalationsCount).toBe(1);
+  });
 });

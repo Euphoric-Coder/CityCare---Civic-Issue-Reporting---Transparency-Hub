@@ -154,7 +154,7 @@ export default function ResourceAnalyticsSection({
       </div>
 
       {/* Primary KPI Grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
         <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
           <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
             Total Requests
@@ -169,13 +169,15 @@ export default function ResourceAnalyticsSection({
 
         <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
           <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            Approval Rate
+            Approval &amp; Partial Rate
           </div>
           <div className="text-xl font-black text-emerald-600 dark:text-emerald-400 mt-0.5">
             {s.approvalRate !== null && s.approvalRate !== undefined ? `${s.approvalRate}%` : "—"}
           </div>
           <div className="text-[10.5px] text-slate-500">
-            Avg {s.avgApprovalTimeMinutes !== null ? `${s.avgApprovalTimeMinutes}m` : "—"} approval
+            {s.partialApprovalRate !== null && s.partialApprovalRate !== undefined
+              ? `${s.partialApprovalRate}% partial (${s.partiallyApprovedRequestsCount ?? 0})`
+              : `Avg ${s.avgApprovalTimeMinutes !== null ? `${s.avgApprovalTimeMinutes}m` : "—"}`}
           </div>
         </div>
 
@@ -195,19 +197,36 @@ export default function ResourceAnalyticsSection({
 
         <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
           <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            Shortage-Blocked
+            Shortage Escalations
           </div>
           <div className="text-xl font-black text-amber-600 dark:text-amber-400 mt-0.5">
-            {s.blockedIssuesDueToShortagesCount ?? 0}
+            {s.openShortageEscalationsCount ?? 0}{" "}
+            <span className="text-xs font-bold text-slate-500">/ {s.shortageEscalationsCount ?? 0}</span>
           </div>
           <div className="text-[10.5px] text-slate-500">
-            {s.resourceRelatedSlaRiskCount ?? 0} urgent SLA risks
+            {s.criticalShortagesCount ?? 0} critical · Avg{" "}
+            {s.avgShortageResolutionMinutes !== null && s.avgShortageResolutionMinutes !== undefined
+              ? `${s.avgShortageResolutionMinutes}m`
+              : "—"}{" "}
+            res
           </div>
         </div>
 
         <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
           <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            Equipment Util.
+            Shortage-Blocked &amp; SLA
+          </div>
+          <div className="text-xl font-black text-orange-600 dark:text-orange-400 mt-0.5">
+            {s.blockedIssuesDueToShortagesCount ?? 0}
+          </div>
+          <div className="text-[10.5px] text-slate-500">
+            {s.resourceRelatedSlaRiskCount ?? 0} resource SLA risks
+          </div>
+        </div>
+
+        <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+          <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+            Equipment Utilization
           </div>
           <div className="text-xl font-black text-violet-600 dark:text-violet-400 mt-0.5">
             {s.equipmentUtilizationRate !== null && s.equipmentUtilizationRate !== undefined
@@ -215,7 +234,31 @@ export default function ResourceAnalyticsSection({
               : "—"}
           </div>
           <div className="text-[10.5px] text-slate-500">
-            {s.unusedMaterialReturnEvents ?? 0} unused returns · {s.damageAndLossEvents ?? 0} dmg
+            {s.damageAndLossEvents ?? 0} damaged/lost events
+          </div>
+        </div>
+
+        <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+          <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+            Outstanding Returns
+          </div>
+          <div className="text-xl font-black text-rose-600 dark:text-rose-400 mt-0.5">
+            {s.outstandingReturnsCount ?? 0}
+          </div>
+          <div className="text-[10.5px] text-slate-500">
+            {s.unusedMaterialReturnEvents ?? 0} unused material returns
+          </div>
+        </div>
+
+        <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+          <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+            External Allocations
+          </div>
+          <div className="text-xl font-black text-indigo-600 dark:text-indigo-400 mt-0.5">
+            {s.externalAllocationsCount ?? 0}
+          </div>
+          <div className="text-[10.5px] text-slate-500">
+            Separate from warehouse stock
           </div>
         </div>
       </div>
@@ -316,6 +359,45 @@ export default function ResourceAnalyticsSection({
                     </td>
                     <td className="px-3 py-2.5 text-rose-600 dark:text-rose-400 font-semibold">
                       {row.damageEvents}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Externally Sourced Allocations Table (Unit-Safe) */}
+      {(analytics.externalItemsSummary ?? []).length > 0 && (
+        <div>
+          <h4 className="text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
+            Externally Sourced Allocations (Tracked Independently from Warehouse Stock)
+          </h4>
+          <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 font-bold">
+                <tr>
+                  <th className="px-3 py-2.5">Resource</th>
+                  <th className="px-3 py-2.5">City</th>
+                  <th className="px-3 py-2.5">Unit</th>
+                  <th className="px-3 py-2.5">Confirmed Supply</th>
+                  <th className="px-3 py-2.5">Issued</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                {analytics.externalItemsSummary.map((ex, idx) => (
+                  <tr key={`${ex.resourceName}_${idx}`}>
+                    <td className="px-3 py-2.5 font-bold text-slate-900 dark:text-white">
+                      {ex.resourceName}
+                    </td>
+                    <td className="px-3 py-2.5 text-slate-500">{ex.city}</td>
+                    <td className="px-3 py-2.5 text-slate-500 capitalize">{ex.unit}</td>
+                    <td className="px-3 py-2.5 font-semibold text-indigo-600 dark:text-indigo-400">
+                      {ex.confirmedQty}
+                    </td>
+                    <td className="px-3 py-2.5 font-semibold text-teal-600 dark:text-teal-400">
+                      {ex.issuedQty}
                     </td>
                   </tr>
                 ))}
