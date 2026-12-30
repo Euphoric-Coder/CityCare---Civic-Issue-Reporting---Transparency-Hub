@@ -151,6 +151,7 @@ export default function CityAdminResourceManagement({ cityAdminUserId, city }) {
   const [escExtSource, setEscExtSource] = useState("");
   const [escResNotes, setEscResNotes] = useState("");
   const [escComment, setEscComment] = useState("");
+  const [escModalFeedback, setEscModalFeedback] = useState(null);
 
   const inventoryData = useQuery(
     api.resources.getResourceInventory,
@@ -378,15 +379,51 @@ export default function CityAdminResourceManagement({ cityAdminUserId, city }) {
   const handleEscUpdateAction = async (actionOverride, explicitNote) => {
     if (!cityAdminUserId || !selectedEsc || isBusy) return;
     const action = actionOverride || escActionMode;
-    setIsBusy(true);
+    const noteText = (explicitNote ?? escResNotes).trim();
+    const extSourceText = escExtSource.trim();
+
+    setEscModalFeedback(null);
     setFeedback(null);
+
+    if (action === "add_comment" && noteText.length < 3) {
+      setEscModalFeedback({ type: "error", msg: "Comment must be at least 3 characters." });
+      return;
+    }
+    if (action === "confirm_external_sourcing" && extSourceText.length < 2) {
+      setEscModalFeedback({
+        type: "error",
+        msg: "Enter external supplier, hiring, or contract source details before confirming.",
+      });
+      return;
+    }
+    if (action === "propose_alternative" && !escAltInvId) {
+      setEscModalFeedback({
+        type: "error",
+        msg: "Select an available substitute inventory resource before proposing an alternative.",
+      });
+      return;
+    }
+    if (
+      ["confirm_external_sourcing", "partial_replenishment", "stock_transfer", "propose_alternative", "reject"].includes(
+        action
+      ) &&
+      noteText.length < 5
+    ) {
+      setEscModalFeedback({
+        type: "error",
+        msg: "Enter action / resolution notes (minimum 5 characters) before executing.",
+      });
+      return;
+    }
+
+    setIsBusy(true);
     try {
       const remShortfall = Math.max(1, selectedEsc.shortfallQuantity - (selectedEsc.addressedQuantity ?? 0));
       const res = await updateShortageEsc({
         userId: cityAdminUserId,
         escalationId: selectedEsc._id,
         action,
-        note: (explicitNote ?? escResNotes).trim() || undefined,
+        note: noteText || undefined,
         replenishQuantity:
           action === "partial_replenishment" || action === "stock_transfer"
             ? Math.max(1, Number(escReplenishQty) || remShortfall)
@@ -394,24 +431,25 @@ export default function CityAdminResourceManagement({ cityAdminUserId, city }) {
         replenishmentReference: escReplenishRef.trim() || undefined,
         alternativeInventoryId:
           action === "propose_alternative" && escAltInvId ? escAltInvId : undefined,
-        externalSourceDetails: action === "confirm_external_sourcing" ? escExtSource.trim() : undefined,
+        externalSourceDetails: action === "confirm_external_sourcing" ? extSourceText : undefined,
         externalConfirmedQuantity:
           action === "confirm_external_sourcing"
             ? Math.max(1, Number(escReplenishQty) || remShortfall)
             : undefined,
         idempotencyKey: `esc_act_${selectedEsc._id}_${Date.now()}`,
       });
-      setFeedback({
-        type: "success",
-        msg: `Escalation #${selectedEsc.escalationCode} updated → ${ESCALATION_STATUS_LABELS[res?.status] || res?.status}.`,
-      });
+      const successMsg = `Escalation #${selectedEsc.escalationCode} updated → ${ESCALATION_STATUS_LABELS[res?.status] || res?.status}.`;
+      setFeedback({ type: "success", msg: successMsg });
+      setEscModalFeedback({ type: "success", msg: successMsg });
       if (action === "add_comment") {
         setEscComment("");
       } else {
         setEscResNotes("");
       }
     } catch (err) {
-      setFeedback({ type: "error", msg: err?.message || "Could not update shortage escalation." });
+      const errMsg = err?.data || err?.message || "Could not update shortage escalation.";
+      setFeedback({ type: "error", msg: errMsg });
+      setEscModalFeedback({ type: "error", msg: errMsg });
     } finally {
       setIsBusy(false);
     }
@@ -882,6 +920,7 @@ export default function CityAdminResourceManagement({ cityAdminUserId, city }) {
                                 setEscExtSource("");
                                 setEscResNotes("");
                                 setEscComment("");
+                                setEscModalFeedback(null);
                               }}
                               className="px-3 py-1.5 rounded-lg bg-teal-600 text-white font-bold text-xs"
                             >
@@ -1322,10 +1361,28 @@ export default function CityAdminResourceManagement({ cityAdminUserId, city }) {
                   {selectedEsc.escalatedByName} · FO: {selectedEsc.fieldOfficerName}
                 </div>
               </div>
-              <button type="button" onClick={() => setSelectedEscId(null)}>
+              <button
+                type="button"
+                onClick={() => {
+                  setEscModalFeedback(null);
+                  setSelectedEscId(null);
+                }}
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            {escModalFeedback && (
+              <div
+                className={`p-3 rounded-xl border text-xs font-semibold ${
+                  escModalFeedback.type === "error"
+                    ? "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300"
+                    : "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300"
+                }`}
+              >
+                {escModalFeedback.msg}
+              </div>
+            )}
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">
@@ -1402,7 +1459,10 @@ export default function CityAdminResourceManagement({ cityAdminUserId, city }) {
 
                 <select
                   value={escActionMode}
-                  onChange={(e) => setEscActionMode(e.target.value)}
+                  onChange={(e) => {
+                    setEscActionMode(e.target.value);
+                    setEscModalFeedback(null);
+                  }}
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
                 >
                   <option value="partial_replenishment">Record Stock Replenishment (Partial or Full)</option>
@@ -1415,29 +1475,74 @@ export default function CityAdminResourceManagement({ cityAdminUserId, city }) {
                 {(escActionMode === "partial_replenishment" ||
                   escActionMode === "stock_transfer" ||
                   escActionMode === "confirm_external_sourcing") && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <input
-                      type="number"
-                      min="1"
-                      value={escReplenishQty}
-                      onChange={(e) => setEscReplenishQty(e.target.value)}
-                      placeholder="Quantity addressed"
-                      className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
-                    />
-                    {escActionMode === "confirm_external_sourcing" ? (
-                      <input
-                        value={escExtSource}
-                        onChange={(e) => setEscExtSource(e.target.value)}
-                        placeholder="External vendor / rental source..."
-                        className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                      />
-                    ) : (
-                      <input
-                        value={escReplenishRef}
-                        onChange={(e) => setEscReplenishRef(e.target.value)}
-                        placeholder="Replenishment / Transfer Ref (optional)"
-                        className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                      />
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10.5px] font-bold text-slate-500 mb-1">
+                          Quantity Addressed ({selectedEsc.unit}) *
+                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={escReplenishQty}
+                          onChange={(e) => setEscReplenishQty(e.target.value)}
+                          placeholder="Quantity addressed"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
+                        />
+                      </div>
+                      {escActionMode === "confirm_external_sourcing" ? (
+                        <div>
+                          <label className="block text-[10.5px] font-bold text-slate-500 mb-1">
+                            External Supplier / Hiring / Contract Source *
+                          </label>
+                          <input
+                            value={escExtSource}
+                            onChange={(e) => {
+                              setEscExtSource(e.target.value);
+                              if (escModalFeedback?.type === "error") setEscModalFeedback(null);
+                            }}
+                            placeholder="e.g. Municipal Rate-Contract Vendor / Hire..."
+                            className={`w-full px-3 py-2 rounded-lg border bg-slate-50 dark:bg-slate-800 ${
+                              escModalFeedback?.type === "error" && escExtSource.trim().length < 2
+                                ? "border-rose-400 dark:border-rose-600"
+                                : "border-slate-200 dark:border-slate-700"
+                            }`}
+                          />
+                        </div>
+                      ) : (
+                        <div>
+                          <label className="block text-[10.5px] font-bold text-slate-500 mb-1">
+                            Replenishment / Transfer Ref (optional)
+                          </label>
+                          <input
+                            value={escReplenishRef}
+                            onChange={(e) => setEscReplenishRef(e.target.value)}
+                            placeholder="Replenishment / Transfer Ref (optional)"
+                            className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                          />
+                        </div>
+                      )}
+                    </div>
+                    {escActionMode === "confirm_external_sourcing" && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          "Municipal Rate-Contract Supplier",
+                          "Authorized Equipment Hire",
+                          "Emergency External Purchase",
+                        ].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => {
+                              setEscExtSource(preset);
+                              if (escModalFeedback?.type === "error") setEscModalFeedback(null);
+                            }}
+                            className="px-2 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-teal-50 dark:hover:bg-teal-950/40"
+                          >
+                            + {preset}
+                          </button>
+                        ))}
+                      </div>
                     )}
                   </div>
                 )}
